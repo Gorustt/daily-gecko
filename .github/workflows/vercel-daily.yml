@@ -1,13 +1,11 @@
 name: Daily Gecko Vercel publication
 on:
-  push:
-    branches: [daily-gecko/edition]
-    paths: ['.github/workflows/vercel-daily.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   publish:
-    if: github.repository == 'Gorustt/long-tail-rebalancer'
+    if: github.repository == 'Gorustt/daily-gecko'
     runs-on: ubuntu-latest
     timeout-minutes: 7
     env:

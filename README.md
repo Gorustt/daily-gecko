@@ -13,7 +13,7 @@ Daily Gecko is an independent crypto publication for readers who want to check t
 
 ## Run it
 
-Use Node 22+ from the repository root. The publication has no production package dependencies. [Environment example](.env.example) lists an optional port. Leave all legacy keys unset.
+Use Node 22+ from the repository root. The publication has no production package dependencies. [Environment example](.env.example) lists an optional port.
 
 ```sh
 node daily/serve.mjs
@@ -28,13 +28,17 @@ For browser verification, run `npm ci --ignore-scripts`, then `CHROMIUM_PATH=/us
 
 ## How Solana is used
 
-The discovery feed verifies both sides of Solana DEX pools and binds the base mint to its exact pool address. The change engine compares USD reserves, rolling turnover and token concentration at separate read times. It reuses Guardian’s Solana address, pair and display validation, archived Radar observations, activity summary and mint metadata. [Guardian’s original README](GUARDIAN.md) documents the separate legacy system.
+The discovery feed verifies both sides of Solana DEX pools and binds the base mint to its exact pool address. The change engine compares USD reserves, rolling turnover and token concentration at separate read times. It reuses Guardian’s Solana address, pair and display validation, archived Radar observations, activity summary and mint metadata. [Guardian’s original README](https://github.com/Gorustt/long-tail-rebalancer/blob/daily-gecko/edition/GUARDIAN.md) documents the separate legacy system.
 
 ## Built during the hackathon, December 14, 2026
 
-Daily Gecko lives in a separate [directory](daily) on the `daily-gecko/edition` branch. The previous Guardian interface and production branch are unchanged. New work includes the editorial interface and artwork, daily generator, category index, volume pace, comparison engine, timestamp controls and publication Worker. The build reuses the existing Worker delivery pattern. `node daily/build.mjs` outputs `dist/daily/index.mjs`. Bind R2 as `BUCKET` to retain observations across restarts. The deployed site reads the dedicated Cloudflare edition Worker with the project’s server-side CoinGecko Pro integration and a shared KV cache. It uses CoinGecko’s GeckoTerminal-powered `/onchain/networks/solana` endpoints. The public APIs are the fallback and local default. Local use keeps updates in memory. `node daily/capture.mjs` updates the dated recovery copy using public endpoints.
+This standalone repository preserves the history of the [original Daily Gecko branch](https://github.com/Gorustt/long-tail-rebalancer/tree/daily-gecko/edition) through [d85db59](https://github.com/Gorustt/long-tail-rebalancer/commit/d85db59096aa1f674bb6cb5392c8b200d775cf8b). The [publication](daily) still uses the original data collectors. The previous Guardian interface and production branch are unchanged. New work includes the editorial interface and artwork, daily generator, category index, volume pace, comparison engine, timestamp controls and publication Worker. The build reuses the existing Worker delivery pattern. `node daily/build.mjs` outputs `dist/daily/index.mjs`. Bind R2 as `BUCKET` to retain observations across restarts. The deployed site reads the dedicated Cloudflare edition Worker with the project’s server-side CoinGecko Pro integration and a shared KV cache. It uses CoinGecko’s GeckoTerminal-powered `/onchain/networks/solana` endpoints. The public APIs are the fallback and local default. Local use keeps updates in memory. `node daily/capture.mjs` updates the dated recovery copy using public endpoints.
 
 The first read after ten minutes triggers a refresh. Each failed feed retains its last observation. Baselines rotate after at least six hours of observed coverage. This is sampled research with gaps, variable provider lag and no guarantees of liquidity or token safety. Figures are in USD. Data by [CoinGecko](https://www.coingecko.com/) and [GeckoTerminal](https://www.geckoterminal.com/).
+
+## Vercel
+
+Deploy from the repository root using the included `vercel.json`. Only public assets are copied. The same-origin `/api/edition` route forwards to the existing Cloudflare Worker. No provider keys are required by the frontend. The manual production workflow uses a Hobby workspace and the repository secret `VERCEL_TOKEN` for initial publication.
 
 ## Release screenshots
 

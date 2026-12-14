@@ -2,7 +2,7 @@
 
 **Know what changed, not just what pumped.**
 
-[Public app](https://daily-gecko.workspace-ma-0770.chatgpt.site/) · [Public source](https://github.com/Gorustt/long-tail-rebalancer/tree/daily-gecko/edition) · [Analytics, Data & Media](https://superteam.fun/earn/listing/long-tail-analytics-data-and-media-with-coingecko-data)
+[Public app](https://daily-gecko.workspace-ma-0770.chatgpt.site/) · [Source](../) · [Original branch](https://github.com/Gorustt/long-tail-rebalancer/tree/daily-gecko/edition) · [Analytics, Data & Media](https://superteam.fun/earn/listing/long-tail-analytics-data-and-media-with-coingecko-data)
 
 ## Submission description
 
