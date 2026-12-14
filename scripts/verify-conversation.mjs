@@ -38,7 +38,7 @@ try {
     if(u.pathname.endsWith('/api/ask-v2')) model.push(r);
     if(u.hostname==='api.geckoterminal.com'||u.pathname.startsWith('/api/cg/onchain/')) responses.push(r);
   });
-  await page.goto('http://127.0.0.1:'+server.address().port+'/',{waitUntil:'domcontentloaded'});
+  await page.goto('http://127.0.0.1:'+(process.argv.includes('--runtime') ? 3811 : server.address().port)+'/',{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>!!window.GuardianDesk);
   const cards=page.locator('.ansbody');
   const last=cards.last();
@@ -104,6 +104,44 @@ try {
     }
     await page.click('#restart');
   }
+  if (!standalone) {
+    // Select a currently trending base token dynamically, with no fixture
+    // or ticker list. Require the selected mint to survive research.
+    await ask('Trending on Solana');
+    const options=last.locator('.asset-options button');
+    const trend=responses.findLast(r=>new URL(r.url()).pathname.endsWith('/trending_pools'));
+    const body=await trend.json();
+    const available=await options.locator('code').allTextContents();
+    const listed=available.map(mint=>body.included?.find(t=>t.type==='token' && t.attributes?.address===mint)?.attributes)
+      .filter(t=>t?.coingecko_coin_id && /^[a-zA-Z][a-zA-Z0-9]{2,14}$/.test(t.symbol) && !['triplet','claudia'].includes(t.symbol.toLowerCase()));
+    assert.ok(listed.length,'No eligible listing in this trending page');
+    const token=listed[0];
+    const question='Could you walk me through the risks of holding $'+token.symbol+' on Solana?';
+    await page.click('#restart');
+    const m=model.length;
+    const report=await ask(question);
+    assert.equal(model.length,m+1);
+    const reply=await model[m].json();
+    const reader=reply.plan?.reader||reply.receipt?.reader;
+    console.log('Guardian dynamic symbol',token.symbol,reader,reply.intent||reply.plan?.intent);
+    assert.equal(reader,'model');
+    assert.match(report,/Gemini/);
+    if(await last.locator('.asset-options').count()) {
+      const selected=last.locator('.asset-options button').filter({hasText:token.address});
+      assert.equal(await selected.count(),1,'No matching mint on the current search page');
+      await ask(selected);
+    }
+    const selected=await identity();
+    assert.equal(selected[0],token.address);
+    assert.match(await last.innerText(),/concentration|controls|authority|largest addresses|ownership/i);
+    await shot('trending-research');
+    await ask('Kenapa harganya turun dalam 24 jam terakhir?');
+    assert.deepEqual(await identity(),selected);
+    assert.match(await last.innerText(),/24 jam/);
+    console.log('Verified dynamically selected mint',token.symbol,...selected);
+    await shot('trending-followup');
+  }
+
   assert.deepEqual(errors,[]);
   console.log('LIVE browser journeys passed',standalone?'public reads':'Gemini plus public reads');
 } finally {

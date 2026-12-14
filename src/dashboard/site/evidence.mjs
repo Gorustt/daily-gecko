@@ -100,12 +100,15 @@ function natural(text) {
   let q = text.trim().replace(/[?.!]+$/, '').replace(/\s+/g,' ').trim()
     .replace(/^(?:(?:hi|halo|hey|hai)(?: guardian)?[, ]+|(?:please|could you|can you|would you|tolong|mohon|coba|bisa|bantu|boleh|minta|dong) +(?=(?:please|bantu|tolong|coba|cek|cari|periksa|analisa|analisis|lihat|jelas|check|look|analyse|analyze|research|tell|show|investigate|find|review|give)\b))+/i,'')
     .replace(/(?:[, ]+(?:dong|ya|deh|nih|please|sekarang|sih|bang|gak|nggak|ga|kah|buat saya|for me))+$/i,'');
+  const range = / (?:dalam |selama |over (?:the )?last )?(24|1) ?(?:jam|hours?|h)(?: terakhir)?$/i.exec(q);
+  if (range && !/\b(?:pool|mint)\s+\S{32,}/i.test(q)) return natural(q.slice(0,range.index)) + (range[1]==='24'?' today':' now');
+  if (/^(?:who are (?:its |the )?(?:biggest|top|largest) holders|who owns (?:it|this token)|how concentrated (?:are|is) (?:the |its )?(?:holders?|ownership)|siapa (?:pemegang|holder) terbesar(?:nya)?|seberapa aman (?:ini|token ini)|bagaimana konsentrasi holder(?:nya)?)$/i.test(q)) return 'Check holders';
   const pick = /^(?:(?:pilih|cek|ambil|lihat|pakai|check|the|pick|choose|show|option|number|nomor|no\.?|opsi|yang|token|koin) )*#?(pertama|kesatu|kedua|ketiga|keempat|kelima|first|second|third|fourth|fifth|[1-5])(?: one| aja| gimana| itu)?$/i.exec(q);
   if (pick) {
     const word = key(pick[1]);
     return String(Number(word) || (['pertama','kedua','ketiga','keempat','kelima'].indexOf(word) + 1) || (ordinals.indexOf(word)+1) || 1);
   }
-  if (/^(?:apa yang (?:harus |perlu |sebaiknya )?(?:saya |aku )?(?:pantau|cek)(?: (?:berikutnya|selanjutnya))?|cek selanjutnya|lanjut|what should i look at next)$/i.test(q)) return 'Choose the next check';
+  if (/^(?:apa yang (?:harus |perlu |sebaiknya )?(?:saya |aku )?(?:pantau|dipantau|cek|dicek)(?: (?:berikutnya|selanjutnya))?|cek selanjutnya|lanjut|what should i look at next)$/i.test(q)) return 'Choose the next check';
   if (/^(?:apa (?:saja )?yang berubah|ada perubahan|cek ulang|cek lagi|bandingkan dengan tadi)$/i.test(q)) return 'What changed';
   if (/^(?:tampilkan |lihat |cek |cari )?(?:pool|token|koin|pair) (?:baru|terbaru)(?: di solana)?$/i.test(q)) return 'New Solana pools';
   if (/^(?:apa |lihat |cek |cari )?(?:(?:token|koin) )?(?:yang (?:lagi )?)?trending(?: di solana)?$/i.test(q)) return 'Trending on Solana';
@@ -120,8 +123,6 @@ function natural(text) {
     .replace(/^(?:how (?:deep|healthy) is (?:the |its )?liquidity|is (?:the |its )?liquidity (?:deep|healthy|good)|likuiditas(?:nya)?(?: (?:aman|sehat|bagus|gimana|berapa|cukup|bagaimana))?|volumenya(?: berapa)?)$/i,'Check liquidity')
     .replace(/^(?:is it|is this token) (?:risky|safe to buy)|^(?:ini|itu|token ini|token itu) (?:aman|berisiko)|^(?:holdernya|risikonya) (?:gimana|bagaimana|apa saja|apa)$/i,'Check holders')
     .replace(/^(?:why (?:has|did) (?:it|the price) (?:fallen|jumped|dropped|moved|spike|crash|move|pump|dump)|what is happening (?:to|with) it)$/i, 'Why is it moving');
-  const period = / (?:dalam |selama |over (?:the )?last )?(24|1) ?(?:jam|hours?|h)(?: terakhir)?$/i.exec(q);
-  if (period && !/\d{2,}h [a-z]/i.test(q)) q = q.slice(0,period.index) + (period[1] === '24' ? ' today' : ' now');
   return q
     .replace(/^(?:cek(?:in)?|periksa|analisa|analisis|cari(?:kan)?|lihat|bahas|review|research|find|look (?:up|into)|give me (?:a |an )?(?:rundown|summary|report|overview) (?:on|of)|show me information about|tell me (?:more )?about|bagaimana dengan|gimana dengan|jelaskan|jelasin|info(?:rmasi)?(?: tentang)?)\s+/i,'Check ')
     .replace(/^(?:kenapa|mengapa|kok) (?:harga )?(?:token |koin )?/i,'Why is ')
@@ -138,6 +139,7 @@ function natural(text) {
 
 export function plan(text, state = {}) {
   const q = natural(text);
+  if (/^(?:check|cek|research|analyze) (?:token|coin|koin)$/i.test(q)) return null;
   if (/^(?:what is guardian|how does guardian|what did you|deep research|compare |explain )/i.test(text.trim())) return null;
   if (/^choose the next check$/i.test(q) && !state.facts) return problem('Select a pool again to start a fresh check.');
   if (/^(?:choose the next check|what should (?:i|we) (?:check|monitor|watch) next)$/i.test(q) && state.focus?.kind === 'pool') {
@@ -181,7 +183,7 @@ export function plan(text, state = {}) {
   const contextual = follow.split(/\s+/).every(word => contextWords.test(word)) &&
     /\b(?:it|its|token|risk\w*|safe|holders?|concentrated|dev|volume|organic|liquidity|activity|authority|authorities|price|changed|monitor|watch|recheck|refresh|unknown|missing|pressure)\b/i.test(follow);
   if (followSize || exit?.subject === '' || contextual) {
-    if (!state.focus) return null;
+    if (!state.focus) return state.choices?.length ? {pending:true, ...details} : null;
     const window = /\b(?:1h|24h|24 hours|today|hour)\b/i.test(q) ? details.window : state.window || '1h';
     return { ...state.focus, ...details, window };
   }
@@ -289,13 +291,20 @@ export function createSession({ read = client(), now = Date.now } = {}) {
   // shapes. It may resolve a single listing even when other Solana mints
   // share that name. Always search the market before accepting an identity.
   async function understand(text, local, askModel) {
-    if (!askModel || local?.error || local?.list || local?.next || local?.id ||
+    if (!askModel || local?.pending || local?.error || local?.list || local?.next || local?.id ||
         local?.address || /\b(?:deep research|compare|vs|versus|backtest|wallet|practice|portfolio|strategy|7d|30d|what did you|what is guardian)\b/i.test(text)) return local;
-    const reply = await askModel(text).catch(() => null);
+    // Resolve open-ended references against the verified mint, never against
+    // a name guessed from a prior turn. Explicit new subjects stay independent.
+    const anchor = !local && state.focus?.kind === 'pool' && !/[$#]|\b[A-Z]{2,}\b/.test(text) &&
+      /\b(?:its|it|this (?:one|pool|token)|token ini|koin ini|pool ini|pemiliknya|pemegangnya)\b/i.test(text) ? state.focus.expected : null;
+    const reply = await askModel(anchor ? text+' ('+anchor+')' : text).catch(() => null);
     const fromModel = reply?.plan?.reader === 'model' || reply?.receipt?.reader === 'model';
     if (!fromModel) return local;
     const intent = ({risk:'risk', movement:'move', entry:'risk', overview:'overview', price:'overview', exit:'exit'})[reply.plan?.intent || reply.intent];
     if (!intent || typeof intent !== 'string') return local;
+    if (anchor && reply.receipt?.entities?.length === 1 && reply.receipt.entities[0].mint === anchor) {
+      return { ...state.focus, modelRead:true, lang:language(text,state.lang), intent, size:null, window:state.window };
+    }
     const literal = value => typeof value === 'string' && /^[\p{L}\p{N}][\p{L}\p{N} ._-]{1,59}$/u.test(value)
       && (' '+key(text).replace(/[^\p{L}\p{N}._-]+/gu,' ')+' ').includes(' '+key(value)+' ');
     const entity = reply.receipt?.entities?.length === 1 ? reply.receipt.entities[0] : null;
@@ -472,6 +481,12 @@ export function createSession({ read = client(), now = Date.now } = {}) {
 
   async function run(q, select) {
     const previous = state;
+    if (q.pending && previous.choices) {
+      // A risk or liquidity question before selection narrows the requested
+      // analysis, never the identity. Keep the original list and its timestamp.
+      for (const c of previous.choices) c.plan = { ...c.plan, ...narrow(q) };
+      return { ...previous.listReport, choices:previous.choices, cached:true, lang:q.lang, modelRead:false };
+    }
     state = {};
     let selection;
     if (q.next && previous.facts && q.address === previous.focus?.address) {
@@ -491,8 +506,8 @@ export function createSession({ read = client(), now = Date.now } = {}) {
       for (const c of report.choices) c.catalogMatch = c.mint === q.hint;
     }
     if (selection) report.selection = selection;
-    if (report.error && (previous.choices || q.address && q.address === previous.focus?.address)) state = previous;
-    else if (!report.error) state = { at:now(), lang:report.lang, focus:report.focus, choices:report.choices, discovery:report.discovery, window:report.window,
+    if (report.error && (previous.choices?.some(c => c.plan.address && c.plan.address === q.address) || q.address && q.address === previous.focus?.address)) state = previous;
+    else if (!report.error) state = { at:now(), lang:report.lang, focus:report.focus, choices:report.choices, listReport:report.choices && report, discovery:report.discovery, window:report.window,
       recent:report.row && { row:report.row, at:report.at, provider:report.provider, undated:report.undated }, facts:report.row ? facts(report) : null };
     return report;
   }

@@ -31,7 +31,9 @@ export function guardianPreview(assets, service) {
     } else if (request.method !== methods.get(path) || url.search) return failure('BAD_REQUEST',400);
     const origin = request.headers.get('origin');
     if (origin && origin !== url.origin) return failure('ORIGIN_NOT_ALLOWED',403);
-    const init = { method:request.method, redirect:'error', signal:AbortSignal.timeout(24000) };
+    // Cloudflare Workers accepts manual or follow for redirect mode.
+    // Never follow redirects away from the fixed Guardian service.
+    const init = { method:request.method, redirect:'manual' };
     if (request.method === 'POST') {
       if (!request.headers.get('content-type')?.startsWith('application/json')) return failure('EXPECTED_JSON',415);
       if (Number(request.headers.get('content-length')) > 4096) return failure('TOO_LARGE',413);
@@ -46,12 +48,22 @@ export function guardianPreview(assets, service) {
       init.headers = {'content-type':'application/json'};
       init.body = JSON.stringify(body);
     }
+    const controller = new AbortController();
+    const deadline = setTimeout(() => controller.abort(),24000);
+    init.signal = controller.signal;
+    const label = market || search ? 'onchain' : path;
     try {
       const upstream = await fetch(service + path + url.search,init);
+      if (!upstream.ok) console.error('Guardian service HTTP', label, upstream.status);
+      if (upstream.status >= 300 && upstream.status < 400) return failure('UNEXPECTED_REDIRECT',502);
       if (!upstream.ok) return failure(upstream.status === 429 ? 'CHAT_RATE_LIMITED' : 'BRIDGE_UNAVAILABLE',upstream.status);
       const result = await upstream.json();
       const headers = {'cache-control':'no-store'};
-      if (path === '/api/health') result.previewMarkets = !!result.coingecko;
+      if (path === '/api/health') {
+        result.previewMarkets = !!result.coingecko;
+        console.log('Guardian service ready', !!result.chat, !!result.coingecko);
+      }
+      if (path === '/api/ask-v2') console.log('Guardian reader', result.plan?.reader === 'model' || result.receipt?.reader === 'model' ? 'model' : 'other');
       if (market || search) {
         for (const k of ['x-guardian-cache','x-guardian-retrieved']) {
           if (upstream.headers.has(k)) headers[k] = upstream.headers.get(k);
@@ -61,6 +73,13 @@ export function guardianPreview(assets, service) {
         if (headers['x-guardian-cache'] === 'hit' && !headers['x-guardian-retrieved']) headers['x-guardian-age'] = 'unknown';
       }
       return Response.json(result,{headers});
-    } catch { return failure('BRIDGE_UNAVAILABLE',502); }
+    } catch (err) {
+      // Log only runtime error class and safe categories, never payloads.
+      const message = String(err?.message || '');
+      const category = ['redirect','network','blocked','forbidden','fetch','dns','timeout','limit','disallowed','invalid','JSON','internal']
+        .find(w => message.toLowerCase().includes(w.toLowerCase())) || 'other';
+      console.error('Guardian service failed', label, err?.name, category);
+      return failure('BRIDGE_UNAVAILABLE',502);
+    } finally { clearTimeout(deadline); }
   }};
 }

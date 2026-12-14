@@ -127,6 +127,7 @@ function indonesian(r) {
   if (r.intent === 'change') {
     const b = r.baseline;
     if (!b) return 'Belum ada dua pembacaan baru yang bisa dibandingkan. Coba lagi setelah satu menit di pool yang sama.';
+    if (b.reserve == null || x.reserve == null) return 'Salah satu data likuiditas tidak tersedia. Perubahannya belum bisa dihitung.';
     return 'Likuiditas yang dilaporkan berubah dari ' + usd(b.reserve) + ' menjadi ' + usd(x.reserve) +
       ' sejak ' + date(b.at) + '. Perubahan harga juga bisa mengubah nilai cadangan dalam USD.';
   }
@@ -207,7 +208,9 @@ function report(r, radar, bridge) {
   ].filter(([intent]) => intent !== r.intent).map(([intent,label,prefix]) => action(label,prefix + x.address + (intent === 'exit' ? ' $500' : ''), x));
   actions.unshift(action('Choose the next check','Choose the next check'));
   if (bridge) actions.push(`<button type="button" data-deep="${x.mint}" data-sym="${esc(title)}">Deep research</button>`);
-  const watch = !m.full ? 'Recheck after the pool has a full ' + r.window + ' of trading. Watch for sellers and sustained liquidity.' :
+  const watch = r.lang === 'id' ? (!m.full ? 'Tunggu sampai riwayat pool mencakup satu periode penuh. Pantau likuiditas saat mulai ada penjualan.' :
+    r.intent === 'risk' ? 'Periksa ulang konsentrasi pemegang dan otoritas saat data diperbarui.' :
+    'Bandingkan nilai penjualan dengan likuiditas terbaru di pool yang sama. Perubahan nilai USD saja tidak membuktikan penarikan likuiditas.') : !m.full ? 'Recheck after the pool has a full ' + r.window + ' of trading. Watch for sellers and sustained liquidity.' :
     r.intent === 'risk' ? 'Recheck authority status and the top-ten share after the next holder update.' :
     'Recheck this pool’s reserves alongside sell value. A lower USD reserve alone does not prove liquidity removal.';
   const blocks = { risk:risk(r), flow:flow(r), liquidity:liquidity(r), comparison };
@@ -218,7 +221,7 @@ function report(r, radar, bridge) {
     (r.fromSearch ? note(r.lang === 'id' ? 'Detail terbaru belum tersedia. Angka pool berasal dari hasil pencarian tadi.' : 'The detailed read failed. These pool figures are from the recent search.') : '') +
     `<p class="conclusion">${esc(summary(r))}</p>` +
     stats([['Base price',usd(x.price,true)],['Liquidity',usd(x.reserve)],['Volume · ' + (m.full ? r.window : 'partial'),usd(m.volume)],['Move · ' + r.window,pct(m.change,true)]]) +
-    order.map(k => blocks[k]).join('') + check + section('Monitor next',`<p>${esc(watch)}</p>`) +
+    order.map(k => blocks[k]).join('') + check + section(r.lang === 'id' ? 'Pantau selanjutnya' : 'Monitor next',`<p>${esc(watch)}</p>`) +
     `<details class="receipts"><summary>Sources &amp; full addresses</summary>
     <p>${esc(r.provider)} · Solana</p><ul>${citations}</ul>
     <p>Base mint <code>${x.mint}</code></p><p>Quote mint <code>${x.other}</code></p><p>Pool <code>${x.address}</code></p>
