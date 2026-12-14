@@ -1,0 +1,95 @@
+name: Daily Gecko Vercel publication
+on:
+  push:
+    branches: [daily-gecko/edition]
+    paths: ['.github/workflows/vercel-daily.yml']
+permissions:
+  contents: read
+jobs:
+  publish:
+    if: github.repository == 'Gorustt/long-tail-rebalancer'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    env:
+      VERCEL_TELEMETRY_DISABLED: '1'
+      CHROMIUM_PATH: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Prepare only the public frontend
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm install --prefix "$RUNNER_TEMP/tools" --ignore-scripts --no-audit --no-fund vercel@69.1.0
+          node -e "require('node:child_process').execSync(require('./vercel.json').buildCommand)"
+          out="$RUNNER_TEMP/daily-gecko/.vercel/output"
+          mkdir -p "$out"
+          cp -R dist/vercel "$out/static"
+          jq '{version:3,routes:[{src:"^/api/edition$",dest:.rewrites[0].destination},{src:"^/(.*)$",headers:(.headers[0].headers | map({key:.key,value:.value}) | from_entries),continue:true},{handle:"filesystem"},{src:"^/$",dest:"/index.html"}]}' vercel.json >"$out/config.json"
+      - name: Publish with the official Vercel CLI
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/daily-gecko"
+          umask 077
+          if ! "$RUNNER_TEMP/tools/node_modules/.bin/vercel" deploy --temporary --prebuilt --yes --json > "$RUNNER_TEMP/result.json" 2> "$RUNNER_TEMP/messages"; then
+            node - <<'JS'
+          const fs=require('node:fs')
+          for(const name of ['result.json','messages']){
+            const text=fs.readFileSync(process.env.RUNNER_TEMP+'/'+name,'utf8')
+            console.log(text.replace(/https?:\S+/g,'[url]').replace(/[\w-]{15,}/g,'[redacted]').slice(-650))
+          }
+          JS
+            exit 1
+          fi
+          # Keep the private claim link out of logs and artifacts. Only the owner can open the sealed receipt.
+          cat > "$RUNNER_TEMP/owner.pub" <<'KEY'
+          -----BEGIN PUBLIC KEY-----
+          MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAucOGKH6YaB0HQP5LsTzo
+          rl3YUS+4pO7mCUBPvQUHuh8Bq00d/f6dKGpxYY6WuikI89EgubXWgkI+akg4R7y8
+          YmOFqtZWswr2z+DAfwWKZ7vmMSboJ49n7AxBR4i9jFLQr9ICK1cPWUKmCGxt25ks
+          x66np9uck1m1lKtNf7dMtBO1B26pcUv07F/36xJFAE25UWwKRNMX0vWgX+mAlj2c
+          6jUynp2zmdSaFRTiD5vgZw5tY0vMbQdXC1kILY1Iyq3osSu3OgUto/7dQmgh1M1J
+          C5skeEV+IVztf4mnAnOtA0rBf5vM1cstTqgj35GDT0Ipm96l+dsiJnP9LOYwAetC
+          dcXcwlEWHr1pZk/gC2OFONEvetvceg5o5HjctCNFrQET2qkH7xUiCfvE0AKzqMCN
+          KYFSsZhxG6N4tjrOgAKrqRYE6wDUED+BDVdAt/KqNQ9VjebN4onuHk5AADkuO/Jm
+          zsCT7SdqaY5FQ350yMWSw9sekuIGgJvmXyFDNmkP5+YFf6jT7mZGOZupar3ZtYyk
+          jeyDitFZYqn/y3paunvsr+enfz9SYec4h86lVXBGRFVAbtoJC2C7B4PPWwuxDcV+
+          6MGZNrnDW5DPwpWRzL2OHWc4w8CIxidHwx9LLQiB/EjPQpWZJg2kFRl0VHA7aIkw
+          SMN+5jphYS/071ao0YEbQ4ECAwEAAQ==
+          -----END PUBLIC KEY-----
+          KEY
+          node - <<'JS'
+          const fs=require('node:fs'),crypto=require('node:crypto')
+          const dir=process.env.RUNNER_TEMP
+          const raw=JSON.parse(fs.readFileSync(dir+'/result.json','utf8'))
+          const result=raw.deployment||raw.data||raw
+          if(result.claimUrl){
+            const sealed=crypto.publicEncrypt({key:fs.readFileSync(dir+'/owner.pub'),oaepHash:'sha256'},Buffer.from(result.claimUrl))
+            console.log('Sealed receipt',sealed.toString('base64'))
+          }
+          if(!/^https:\/\/[a-z0-9-]+\.vercel\.app\/?$/.test(result.url))throw Error('No production URL returned: '+Object.keys(raw))
+          console.log('Published',result.url,'expires',result.expiresAt)
+          fs.appendFileSync(process.env.GITHUB_ENV,'PUBLIC_URL='+new URL(result.url).origin+'/\n')
+          JS
+      - name: Check unauthenticated access and live Cloudflare data
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict'
+          const check=async path=>{
+            const r=await fetch(process.env.PUBLIC_URL+path,{redirect:'error',signal:AbortSignal.timeout(30000)})
+            console.log(path,r.status,r.headers.get('content-type'))
+            assert.equal(r.status,200)
+            return r
+          }
+          assert.match(await (await check('')).text(),/Daily Gecko/)
+          const d=await (await check('api/edition')).json()
+          console.log('Feed checked',new Date(d.checked),d.failed,'Solana',new Date(d.radar.at),'baseline',new Date(d.morning.at))
+          assert(Date.now()-d.checked < 1800000 && d.radar.at>d.morning.at)
+          assert(d.global.cap>0&&d.coins.rows.length&&d.pools.rows.length&&d.categories.rows.length)
+          JS
+      - name: Test all four sections with anonymous Chrome
+        run: node daily/check.mjs "$PUBLIC_URL"

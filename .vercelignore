@@ -1,0 +1,10 @@
+*
+!vercel.json
+!daily/
+daily/*
+!daily/index.html
+!daily/app.js
+!daily/paper.css
+!daily/edition.json
+!daily/assets/
+!daily/assets/**
