@@ -24,6 +24,15 @@ jobs:
         run: node daily/event.mjs
       - name: Verify anonymous public edition in Chromium
         run: node daily/check.mjs https://daily-gecko.workspace-ma-0770.chatgpt.site/
+      - name: Check reported Android access on the temporary Vercel URL before expiry
+        if: always()
+        env:
+          ANDROID_ONLY: '1'
+          CAPTURE: /tmp/temporary-android
+        run: |
+          if [ "$(date -u +%s)" -lt 1797270691 ]; then
+            node daily/check.mjs https://quick-redwood-czoyecy.tmp.now/
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

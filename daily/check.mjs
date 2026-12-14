@@ -1,4 +1,4 @@
-import {chromium} from 'playwright'
+import {chromium,devices} from 'playwright'
 import {mkdirSync} from 'node:fs'
 import {strict as assert} from 'node:assert'
 const url=process.argv[2]||'http://127.0.0.1:3811/'
@@ -6,14 +6,22 @@ const path=process.env.CAPTURE||'/tmp/daily-review'
 mkdirSync(path,{recursive:true})
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',args:['--no-sandbox']})
 try{
- for(const width of [1440,390,768,320]){
-  const page=await browser.newPage({viewport:{width,height:width===1440?1000:850}})
+ for(const width of process.env.ANDROID_ONLY?[412]:[1440,412,390,768,320]){
+  const page=await browser.newPage(width===412?devices['Pixel 7']:{viewport:{width,height:width===1440?1000:850}})
   const errors=[]
   page.on('pageerror',e=>errors.push(e.message))
   page.setDefaultTimeout(9000)
   const res=page.waitForResponse(r=>r.url().endsWith('/api/edition'),{timeout:24000})
-  await page.goto(url)
-  const d=await (await res).json()
+  const index=await page.goto(url,{timeout:30000})
+  console.log(width===412?'Pixel 7 Android 14':width, 'landing',index.status(),new URL(page.url()).origin)
+  assert.equal(index.status(),200)
+  assert.equal(new URL(page.url()).origin,new URL(url).origin)
+  const response=await res
+  console.log('Edition HTTP',response.status())
+  assert.equal(response.status(),200)
+  const d=await response.json()
+  assert(d.checked>Date.now()-1800000,'Only a saved feed is available')
+  assert(d.radar.at>d.morning.at,'Missing comparison history')
   await page.waitForSelector('.hero')
   await page.waitForSelector('#refresh:enabled')
   await page.evaluate(()=>document.fonts.ready)
@@ -76,6 +84,7 @@ try{
   await page.click('.brand')
   await page.waitForSelector('.hero')
   await open('.stories button')
+  console.log('Verified all four sections',width,d.categories.rows.length,'categories',d.pools.rows.length,'new pools')
   await page.close()
   assert.deepEqual(errors,[])
  }
