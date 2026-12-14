@@ -19,6 +19,7 @@
   var API = (function () {
     var m = document.querySelector('meta[name="guardian-api"]');
     var u = m ? String(m.getAttribute('content') || '').trim().replace(/\/+$/, '') : '';
+    if (u === 'same-origin' && /^https?:$/.test(location.protocol)) return location.origin;
     return /^https:\/\/[a-z0-9.-]+(\/[A-Za-z0-9._-]+)*$/i.test(u) ? u : '';
   })();
   var TZ = 'UTC';
@@ -154,10 +155,14 @@
       }).then(function (m) { S.mode = 'snapshot'; S.meta = m; }, function () { S.mode = 'offline'; });
     });
   }
+  var bridgeProbe = null, checkedBridge = 0;
   function bridgeHealth() {
     if (S.mode === 'live') { S.bridge = { ok: true, chat: true, coingecko: false, local: true }; return Promise.resolve(); }
     if (!API) return Promise.resolve();
-    return fetchJSON(API + '/api/health', 5000).then(function (h) { S.bridge = h && h.ok ? h : null; window.GuardianDesk?.useBridge(S.bridge?.coingecko && S.bridge?.receipts ? API : ''); }, function () { S.bridge = null; });
+    if (bridgeProbe) return bridgeProbe;
+    checkedBridge = Date.now();
+    bridgeProbe = fetchJSON(API + '/api/health', 9000).then(function (h) { S.bridge = h && h.ok ? h : null; window.GuardianDesk?.useBridge(S.bridge?.coingecko && (S.bridge?.receipts || S.bridge?.previewMarkets) ? API : '', S.bridge?.previewMarkets); }, function () { S.bridge = null; }).finally(function () { bridgeProbe = null; });
+    return bridgeProbe;
   }
   /** Live AI chat (the bridge, or the local server); rejects when off, busy or out of quota. */
   function chatRequest(q, deepMint) {
@@ -1366,12 +1371,24 @@
     $('q').value = '';
     $('q').focus();
   }
+  async function readQuestion(question) {
+    if (!API) return null;
+    if (bridgeProbe) await bridgeProbe;
+    else if (!S.bridge && Date.now() - checkedBridge > 30000) await bridgeHealth();
+    if (!S.bridge?.chat || S.bridge.local) return null;
+    const response = await fetch(API + '/api/ask-v2', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({question}), signal:AbortSignal.timeout(12500)
+    });
+    return response.ok ? response.json() : null;
+  }
   function askDesk(q, binding) {
     const desk = window.GuardianDesk;
     if (!desk) return false;
     const prompt = S.bridge?.chat ? q : q.replace(/^check (1h|24h) (?:trade activity|price move) for /i, 'Why is it moving $1 ');
-    const plan = desk.interpret(prompt, binding);
-    if (!plan) {
+    const local = desk.interpret(prompt, binding);
+    const expert = /^(?:deep research|explain |what is (?:guardian|liquidity|volume|a |an )|what did you|how does guardian|compare |contract price|market cg:|check (?:1h|24h) |what wasn.t checked|what changed since|how far|what.s trending)|\b(?:vs|versus|backtest|practice|wallet|portfolio|strategy|7d|30d|history|ath|compare|bandingkan)\b/i.test(q);
+    if (!local && (!API || expert)) {
       desk.leave();
       return false;
     }
@@ -1381,7 +1398,12 @@
         body:JSON.stringify(summary), signal:AbortSignal.timeout(6000) });
       return response.ok ? (await response.json()).tool : null;
     } : null;
-    const work = desk.run(plan, select).then(function (r) {
+    const work = desk.understand(q, local, API && !binding?.q ? readQuestion : null).then(async function (plan) {
+      if (!plan) {
+        if (S.bridge?.chat && !/\b(?:token|koin|coin)\b/i.test(q)) return askAi(q);
+        return desk.clarify(q);
+      }
+      const r = await desk.run(plan, select);
       if (r.row) {
         LAST = r.row.mint;
         $('scope').textContent = (r.row.symbol || short(LAST)) + ' · Pool ' + short(r.row.address);
@@ -1407,9 +1429,10 @@
       }
       return html;
     });
+    const plan = local || {};
     say(plan.error ? [] : plan.next ? ['Choose a follow-up', 'Recheck the same pool'] : plan.list ? ['Read Solana pools', 'Verify both token addresses'] :
       plan.id || plan.global ? ['Resolve the CoinGecko listing', 'Check quote timestamps'] :
-      ['Verify pool and mint', 'Check available evidence'], work, null, false);
+      ['Interpret the question', 'Verify pool and mint', 'Check available evidence'], work, null, false);
     return true;
   }
   function ask(question, displayQuestion, recordedCase, binding) {
@@ -1465,7 +1488,7 @@
     if (displayQuestion) { say([], '<p>The live evidence check is unavailable right now. No conclusion was made.</p>', null, false); return; }
     var t = mints.length === 1 && D.by[mints[0]];
     if (t) { say(['Saved Radar snapshot'], tokenAnswer(t, q, false, false), 'tok', false); return; }
-    say([], '<p>I need a specific asset or pool for public research. Try “Check BONK”, paste a Solana address or ask for “new pairs”. The AI bridge is offline.</p>', null, false);
+    say([], window.GuardianDesk?.clarify(q) || '<p>Enter a token symbol or paste its Solana mint address.</p>', null, false);
   }
 
   /* ---------- carousel (never touched by the chat) ---------- */

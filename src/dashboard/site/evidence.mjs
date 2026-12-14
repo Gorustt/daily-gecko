@@ -32,7 +32,7 @@ export function client(fetcher = fetch, now = Date.now, timeout = 6500, bridge =
   return async function read(url, ttl = 60000) {
     // Use the site's quota-braked CoinGecko bridge when available. Never
     // retry a braked or rate-limited call through another endpoint.
-    const api = url.startsWith(GT + '/') && bridge();
+    const api = url.startsWith(GT + '/') && bridge(url);
     const endpoint = api ? api + '/api/cg/onchain' + url.slice(GT.length) : url;
     const host = new URL(endpoint).origin, start = now(), hit = cache.get(endpoint);
     if (hit && start - hit.at < ttl) return { ...hit, cached: true };
@@ -46,7 +46,7 @@ export function client(fetcher = fetch, now = Date.now, timeout = 6500, bridge =
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeout);
       try {
-        const r = await fetcher(endpoint, { signal: controller.signal, credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' });
+        const r = await fetcher(endpoint, { signal: controller.signal, credentials: api ? 'same-origin' : 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' });
         if (r.status === 429) {
           const seconds = n(r.headers.get('retry-after'), 1, 3600) ?? 60;
           cooldown.set(host, { until:now() + seconds * 1000, message:limited });
@@ -58,8 +58,9 @@ export function client(fetcher = fetch, now = Date.now, timeout = 6500, bridge =
         if (!body || typeof body !== 'object' || body.error || body.errors) throw Error();
         const cached = !!api && r.headers.get('x-guardian-cache') === 'hit';
         const retrieved = api && Date.parse(r.headers.get('x-guardian-retrieved'));
-        if (cached && !Number.isFinite(retrieved)) return problem('The provider cache timestamp could not be verified.');
-        const result = { body, at: retrieved || now(), url, cached, provider:api ? 'CoinGecko Onchain' : url.startsWith(CG) ? 'CoinGecko' : 'GeckoTerminal' };
+        const undated = cached && !Number.isFinite(retrieved) && r.headers.get('x-guardian-age') === 'unknown';
+        if (cached && !Number.isFinite(retrieved) && !undated) return problem('The provider cache timestamp could not be verified.');
+        const result = { body, undated, at: retrieved || now(), url, cached, provider:api ? 'CoinGecko Onchain' : url.startsWith(CG) ? 'CoinGecko' : 'GeckoTerminal' };
         if (cache.size >= 36) cache.delete(cache.keys().next().value);
         cache.set(endpoint, result);
         return result;
@@ -88,10 +89,56 @@ const topic = q => /\b(?:organic|wash|fake|artificial|suspicious|bots?|real (?:v
   : /\b(?:liquidity|liquid|reserves?|volume|depth)\b/i.test(q) ? 'liquidity'
   : /\b(?:watch|monitor|next|unknown|missing)\b/i.test(q) ? 'monitor' : 'overview';
 
-// Bind only explicit references and narrowly phrased follow-ups. Leave broader
-// requests, expert tools and other languages to the existing chat router.
+// Only normalize conversational scaffolding. Preserve names, case-sensitive
+// addresses, dollar amounts and explicit time windows verbatim.
+export function language(text, previous = 'en') {
+  if (/\b(?:cek(?:in)?|tolong|bantu|koin|bagaimana|gimana|yang|nomor|apakah|apa|risiko(?:nya)?|aman|bisa|kalo|kalau|berapa|kenapa|naik|turun|jual|beli|organik|likuiditas(?:nya)?|harga(?:nya)?|holdernya|volumenya|ini|itu|sekarang|jam|pantau|pilih|coba|analisa|analisis|dong|jelaskan|jelasin|cari|periksa|pegang|terbesar)\b/i.test(text)) return 'id';
+  return /\b(?:check|what|why|how|which|the|is|are|can|look|show|first|second|risk|liquidity|please|about|analyze|analyse|tell|any|should|who|sell)\b/i.test(text) ? 'en' : previous;
+}
+
+function natural(text) {
+  let q = text.trim().replace(/[?.!]+$/, '').replace(/\s+/g,' ').trim()
+    .replace(/^(?:(?:hi|halo|hey|hai)(?: guardian)?[, ]+|(?:please|could you|can you|would you|tolong|mohon|coba|bisa|bantu|boleh|minta|dong) +(?=(?:please|bantu|tolong|coba|cek|cari|periksa|analisa|analisis|lihat|jelas|check|look|analyse|analyze|research|tell|show|investigate|find|review|give)\b))+/i,'')
+    .replace(/(?:[, ]+(?:dong|ya|deh|nih|please|sekarang|sih|bang|gak|nggak|ga|kah|buat saya|for me))+$/i,'');
+  const pick = /^(?:(?:pilih|cek|ambil|lihat|pakai|check|the|pick|choose|show|option|number|nomor|no\.?|opsi|yang|token|koin) )*#?(pertama|kesatu|kedua|ketiga|keempat|kelima|first|second|third|fourth|fifth|[1-5])(?: one| aja| gimana| itu)?$/i.exec(q);
+  if (pick) {
+    const word = key(pick[1]);
+    return String(Number(word) || (['pertama','kedua','ketiga','keempat','kelima'].indexOf(word) + 1) || (ordinals.indexOf(word)+1) || 1);
+  }
+  if (/^(?:apa yang (?:harus |perlu |sebaiknya )?(?:saya |aku )?(?:pantau|cek)(?: (?:berikutnya|selanjutnya))?|cek selanjutnya|lanjut|what should i look at next)$/i.test(q)) return 'Choose the next check';
+  if (/^(?:apa (?:saja )?yang berubah|ada perubahan|cek ulang|cek lagi|bandingkan dengan tadi)$/i.test(q)) return 'What changed';
+  if (/^(?:tampilkan |lihat |cek |cari )?(?:pool|token|koin|pair) (?:baru|terbaru)(?: di solana)?$/i.test(q)) return 'New Solana pools';
+  if (/^(?:apa |lihat |cek |cari )?(?:(?:token|koin) )?(?:yang (?:lagi )?)?trending(?: di solana)?$/i.test(q)) return 'Trending on Solana';
+  q = q.replace(/^(?:kalau|kalo|gimana kalau) (?:jual )?(?=\$)/i,'What about ')
+    .replace(/^(?:apakah |apa )?(?:saya |aku )?bisa jual(?: token ini| ini)?/i,'Can I sell')
+    .replace(/^(?:gimana|bagaimana) (?:dengan )?(?:likuiditas|likuiditasnya|kedalaman pool)(?: token (?:ini|itu))?(?: sekarang)?$/i,'How is liquidity')
+    .replace(/^(?:gimana|bagaimana) (?:dengan )?(?:holder|holdernya|risikonya|risiko|keamanannya|keamanan|otoritasnya)$/i,'Check holders')
+    .replace(/^(?:berapa |cek |bagaimana |gimana )?(?:harga|harganya)(?: (?:sekarang|token ini))?$/i,'Check price')
+    .replace(/^(?:is |are |apakah |apa |cek |ada )?(?:the |its |this |ini |token ini )?(?:risks?|red flags?|aman|bahaya|berisiko|risikonya|risiko|holder(?:nya)?|top holders?|pemegang terbesar|mint authority|freeze authority)(?: (?:ini|itu|terkonsentrasi|terbesar|masih aktif|token ini|masih aman|untuk dibeli))?$/i,'Check holders')
+    .replace(/^(?:is |apa |apakah |gimana |bagaimana |cek )?(?:the |its )?(?:volume(?:nya)?|aktivitas(?:nya)?|transaksinya|perdagangan(?:nya)?)(?: (?:ini|itu|token ini|terlihat))? (?:masih )?(?:organik|organic|asli|wajar|palsu|mencurigakan|real|suspicious|fake)$/i,'Is volume organic')
+    .replace(/^(?:kenapa|mengapa|kok)(?: (?:harga(?:nya)?|dia|ini|token ini))?(?: (?:lagi|bisa))? (?:naik|turun|anjlok|pump|dump|bergerak)(?: (?:terus|tajam|hari ini))?$/i, m=>'Why is it moving'+(/hari ini/i.test(m)?' today':''))
+    .replace(/^(?:how (?:deep|healthy) is (?:the |its )?liquidity|is (?:the |its )?liquidity (?:deep|healthy|good)|likuiditas(?:nya)?(?: (?:aman|sehat|bagus|gimana|berapa|cukup|bagaimana))?|volumenya(?: berapa)?)$/i,'Check liquidity')
+    .replace(/^(?:is it|is this token) (?:risky|safe to buy)|^(?:ini|itu|token ini|token itu) (?:aman|berisiko)|^(?:holdernya|risikonya) (?:gimana|bagaimana|apa saja|apa)$/i,'Check holders')
+    .replace(/^(?:why (?:has|did) (?:it|the price) (?:fallen|jumped|dropped|moved|spike|crash|move|pump|dump)|what is happening (?:to|with) it)$/i, 'Why is it moving');
+  const period = / (?:dalam |selama |over (?:the )?last )?(24|1) ?(?:jam|hours?|h)(?: terakhir)?$/i.exec(q);
+  if (period && !/\d{2,}h [a-z]/i.test(q)) q = q.slice(0,period.index) + (period[1] === '24' ? ' today' : ' now');
+  return q
+    .replace(/^(?:cek(?:in)?|periksa|analisa|analisis|cari(?:kan)?|lihat|bahas|review|research|find|look (?:up|into)|give me (?:a |an )?(?:rundown|summary|report|overview) (?:on|of)|show me information about|tell me (?:more )?about|bagaimana dengan|gimana dengan|jelaskan|jelasin|info(?:rmasi)?(?: tentang)?)\s+/i,'Check ')
+    .replace(/^(?:kenapa|mengapa|kok) (?:harga )?(?:token |koin )?/i,'Why is ')
+    .replace(/^(?:apakah |apa )?(?:token |koin )?(.+?) (?:ini )?(?:aman|berisiko|layak dibeli)(?: untuk dibeli)?$/i,'Is $1 safe')
+    .replace(/^(?:berapa |gimana |bagaimana |cek |check )?(?:likuiditas|harga|volume|risiko|holder|pemegang terbesar)(?: dari| untuk)? (?:token |koin )?(.+)$/i,(m,name)=>/holder|risiko|pemegang/i.test(m)?'Who controls '+name:/likuiditas|volume/i.test(m)?'How liquid is '+name:'Check '+name)
+    .replace(/^(?:apakah |apa )?volume (?:token )?(.+) (?:organik|asli|mencurigakan)$/i,'Is $1 volume organic')
+    .replace(/^(?:how (?:healthy|deep) is (?:the )?liquidity (?:for|of)|what is the liquidity of) /i,'How liquid is ')
+    .replace(/^(?:what(?:'s| is) going on with|what do you know about|what can you tell me about|ada apa dengan|gimana|bagaimana) /i,'Check ')
+    .replace(/^(check |is |why is |how liquid is |who controls )(?:(?:the |this )?(?:koin|coin|token) )/i,'$1')
+    .replace(/ (?:lagi )?(naik|turun|anjlok|bergerak)(?: hari ini)?$/i,m=>' moving'+(/hari ini/i.test(m)?' today':''))
+    .replace(/ di solana$/i,' on Solana').replace(/ hari ini$/i,' today');
+}
+
+
 export function plan(text, state = {}) {
-  const q = text.trim().replace(/[?.!]+$/, '').trim();
+  const q = natural(text);
+  if (/^(?:what is guardian|how does guardian|what did you|deep research|compare |explain )/i.test(text.trim())) return null;
   if (/^choose the next check$/i.test(q) && !state.facts) return problem('Select a pool again to start a fresh check.');
   if (/^(?:choose the next check|what should (?:i|we) (?:check|monitor|watch) next)$/i.test(q) && state.focus?.kind === 'pool') {
     return { ...state.focus, intent:'monitor', next:true, window:state.window };
@@ -100,6 +147,15 @@ export function plan(text, state = {}) {
   if (pick && state.choices) {
     const pos = Number(pick[1]) || ordinals.indexOf(key(pick[1])) + 1;
     return state.choices[pos - 1]?.plan || problem('Choose one of the displayed options.');
+  }
+  if (state.choices?.length) {
+    const ref = key(q).replace(/^(?:check|choose|pilih|yang|pakai) /,'');
+    const hits = state.choices.filter(c => [c.listing && 'cg:'+c.listing,c.id && 'cg:'+c.id,c.dex,c.name].some(v => v && key(v) === ref));
+    if (hits.length === 1) return hits[0].plan;
+    if (/^(?:yang (?:paling )?(?:likuid|besar|likuiditasnya paling besar)|(?:the )?(?:most liquid|highest liquidity)(?: one)?)$/i.test(q)) {
+      const sorted = state.choices.filter(c => c.reserve > 0).sort((a,b)=>b.reserve-a.reserve);
+      if (sorted.length && sorted[0].reserve !== sorted[1]?.reserve) return sorted[0].plan;
+    }
   }
   const discovery = DISCOVER.exec(q);
   if (discovery) return { list: key(discovery[1]) === 'trending' ? 'trending' : 'new' };
@@ -213,12 +269,62 @@ export function createSession({ read = client(), now = Date.now } = {}) {
   function reset() { state = {}; observations.clear(); }
   function interpret(q, binding) {
     if (now() - state.at > 15 * 60000) state = {};
-    const parsed = plan(q, state);
+    let parsed = plan(q, state);
+    if (parsed) {
+      const lang = binding?.lang || (binding?.q ? state.lang : language(q,state.lang)) || 'en';
+      parsed = { ...parsed, lang };
+      if (parsed.address && parsed.kind === 'mint') {
+        const selected = state.choices?.find(c=>c.mint === parsed.address);
+        if (selected) parsed = { ...selected.plan, lang };
+      }
+    }
     if (parsed?.kind === 'pool' && binding?.expected && binding?.other) {
       return { ...parsed, expected:binding.expected, other:binding.other };
     }
     if (parsed?.address && parsed.address === state.focus?.address && parsed.kind === 'pool') return { ...state.focus, ...parsed };
     return parsed;
+  }
+
+  // The existing Guardian service exposes its Gemini reader in two response
+  // shapes. It may resolve a single listing even when other Solana mints
+  // share that name. Always search the market before accepting an identity.
+  async function understand(text, local, askModel) {
+    if (!askModel || local?.error || local?.list || local?.next || local?.id ||
+        local?.address || /\b(?:deep research|compare|vs|versus|backtest|wallet|practice|portfolio|strategy|7d|30d|what did you|what is guardian)\b/i.test(text)) return local;
+    const reply = await askModel(text).catch(() => null);
+    const fromModel = reply?.plan?.reader === 'model' || reply?.receipt?.reader === 'model';
+    if (!fromModel) return local;
+    const intent = ({risk:'risk', movement:'move', entry:'risk', overview:'overview', price:'overview', exit:'exit'})[reply.plan?.intent || reply.intent];
+    if (!intent || typeof intent !== 'string') return local;
+    const literal = value => typeof value === 'string' && /^[\p{L}\p{N}][\p{L}\p{N} ._-]{1,59}$/u.test(value)
+      && (' '+key(text).replace(/[^\p{L}\p{N}._-]+/gu,' ')+' ').includes(' '+key(value)+' ');
+    const entity = reply.receipt?.entities?.length === 1 ? reply.receipt.entities[0] : null;
+    const subject = reply.plan?.subjects?.length === 1 ? reply.plan.subjects[0] : null;
+    const term = [subject,entity?.name,entity?.id].find(literal);
+    const lang = language(text,state.lang);
+    // Only accept a literal user mention, never a model-created mint or URL.
+    // Keep the user's size, explicit scope and narrower pool-specific question.
+    if (local?.term) {
+      const matched = term && key(term) !== key(local.term) &&
+        key(local.term).split(/\s+/).includes(key(term)) && key(term).length >= 2;
+      return { ...local, term:matched ? term : local.term, modelRead:true,
+        hint:addr(entity?.mint) ? entity.mint : null,
+        intent:local.intent === 'overview' && intent !== 'exit' ? intent : local.intent };
+    }
+    if (term && !/\b(?:7d|30d|7 days|30 days|7 hari|30 hari)\b/i.test(text)) {
+      return { term, lang, modelRead:true, intent, size:null, window:/\b(?:24h|24 jam|today|hari ini)\b/i.test(text)?'24h':'1h',
+        global:globalNames.test(term) && !/\bsolana\b/i.test(text), solana:/\bsolana\b/i.test(text) };
+    }
+    if (entity && addr(entity.mint) && !/\b(?:7d|30d)\b/i.test(text)) {
+      // Discover the literal ticker via the provider. If it doesn't appear in
+      // the original question, ask for clarification instead of assuming it.
+      const found = await read(SOL + '/tokens/' + entity.mint + '/pools' + include);
+      if (!found.error) {
+        const alias = pools(found.body,entity.mint).flatMap(row=>row.aliases).find(literal);
+        if (alias) return { term:alias, intent, lang, modelRead:true, size:null, window:'1h', solana:true };
+      }
+    }
+    return local;
   }
 
   async function market(q) {
@@ -255,7 +361,7 @@ export function createSession({ read = client(), now = Date.now } = {}) {
       at: quote.at, cached: quote.cached, intent:q.intent, focus:{ id } };
   }
 
-  async function research(q, recent) {
+  async function research(q, recent, discovery) {
     if (q.error) return q;
     if (q.list) {
       const result = await read(SOL + '/' + q.list + '_pools' + include);
@@ -263,7 +369,7 @@ export function createSession({ read = client(), now = Date.now } = {}) {
       const rows = pools(result.body).filter(r => q.list !== 'new' || r.created <= result.at && result.at - r.created <= 24 * HOUR);
       if (q.list === 'new') rows.sort((a,b) => b.created - a.created);
       if (!rows.length) return problem('No verifiable Solana pairs in this response. Check Radar for saved observations.');
-      return { provider:result.provider, list:q.list, at:result.at, cached:result.cached, choices: rows.slice(0,5).map(r => choice(r,{ intent:'overview',window:'1h' },true)) };
+      return { provider:result.provider, undated:result.undated, list:q.list, at:result.at, cached:result.cached, choices: rows.slice(0,5).map(r => choice(r,{ intent:'overview',window:'1h' },true)) };
     }
     if (q.id || q.global) return market(q);
     let mint = q.expected, pinned = null, result, rows;
@@ -279,7 +385,7 @@ export function createSession({ read = client(), now = Date.now } = {}) {
           if (!exact.has(r.mint) || r.reserve > exact.get(r.mint).reserve) exact.set(r.mint,r);
         }
         if (!exact.size) return !q.solana ? market(q) : problem(missing);
-        if (exact.size > 1) return { provider:result.provider, choices:[...exact.values()].slice(0,5).map(r => choice(r,q)), at:result.at, cached:result.cached };
+        if (exact.size > 1) return { discovery:{rows,result}, provider:result.provider, undated:result.undated, choices:[...exact.values()].slice(0,5).map(r => choice(r,q)), at:result.at, cached:result.cached };
         mint = [...exact.keys()][0];
       } else {
         pinned = rows.find(r => r.address === q.address);
@@ -295,7 +401,7 @@ export function createSession({ read = client(), now = Date.now } = {}) {
       // it for one minute even when the next tool uses a pool selector.
       pinned = recent.row;
       rows = [pinned];
-      result = { provider:recent.provider, at:recent.at, cached:true };
+      result = { provider:recent.provider, undated:recent.undated, at:recent.at, cached:true };
     } else if (q.kind === 'pool') {
       result = await read(SOL + '/pools/' + q.address + include);
       if (result.absent && q.tryMint) return research({ ...q, kind:'mint' });
@@ -308,8 +414,11 @@ export function createSession({ read = client(), now = Date.now } = {}) {
     if (!addr(mint)) return problem(invalid);
     if (!pinned && !rows) {
       result = await read(SOL + '/tokens/' + mint + '/pools' + include);
-      if (result.error) return result;
-      rows = pools(result.body, mint);
+      if (result.error) {
+        if (!discovery || now()-discovery.result.at >= 60000 || !discovery.rows.some(r=>r.mint === mint)) return result;
+        rows = discovery.rows;
+        result = { ...discovery.result, cached:true, fromSearch:true };
+      } else rows = pools(result.body, mint);
     }
     const ranked = rows.filter(r => r.mint === mint).sort((a,b) => (b.reserve ?? -1) - (a.reserve ?? -1));
     const row = pinned || ranked[0];
@@ -342,9 +451,9 @@ export function createSession({ read = client(), now = Date.now } = {}) {
       observations.set(row.address,{ at:result.at, reserve:row.reserve, price:row.price, mint, other:row.other });
       if (observations.size > 24) observations.delete(observations.keys().next().value);
     }
-    return { ...narrow(q), provider:result.provider, at:result.at, cached:result.cached, row, metrics, move, flow, participants, details, exit, hypothesis, baseline, waiting,
-      trades: tradesWanted && { at:trades.at, cached:trades.cached, error:trades.error || (!sample ? 'Swap sample unavailable.' : null) },
-      info: infoWanted && { at:info.at, cached:info.cached, error:info.error || (!details ? 'Token metadata could not be verified.' : null) },
+    return { ...narrow(q), fromSearch:result.fromSearch, provider:result.provider, undated:result.undated, at:result.at, cached:result.cached, row, metrics, move, flow, participants, details, exit, hypothesis, baseline, waiting,
+      trades: tradesWanted && { at:trades.at, cached:trades.cached, undated:trades.undated, error:trades.error || (!sample ? 'Swap sample unavailable.' : null) },
+      info: infoWanted && { at:info.at, cached:info.cached, undated:info.undated, error:info.error || (!details ? 'Token metadata could not be verified.' : null) },
       focus: { address:row.address, kind:'pool', expected:mint, other:row.other } };
   }
 
@@ -374,12 +483,18 @@ export function createSession({ read = client(), now = Date.now } = {}) {
       q = { ...q, intent:ai ? tool : fallback, size:null };
       selection = { ai, requested:!!select, tool:q.intent };
     }
-    const report = await research(q, previous.recent);
+    const report = await research(q, previous.recent, previous.discovery);
+    report.lang = q.lang || previous.lang || 'en';
+    report.modelRead = q.modelRead;
+    report.term = q.term;
+    if (report.choices && q.hint) {
+      for (const c of report.choices) c.catalogMatch = c.mint === q.hint;
+    }
     if (selection) report.selection = selection;
-    if (report.error && q.address && q.address === previous.focus?.address) state = previous;
-    else if (!report.error) state = { at:now(), focus:report.focus, choices:report.choices, window:report.window,
-      recent:report.row && { row:report.row, at:report.at, provider:report.provider }, facts:report.row ? facts(report) : null };
+    if (report.error && (previous.choices || q.address && q.address === previous.focus?.address)) state = previous;
+    else if (!report.error) state = { at:now(), lang:report.lang, focus:report.focus, choices:report.choices, discovery:report.discovery, window:report.window,
+      recent:report.row && { row:report.row, at:report.at, provider:report.provider, undated:report.undated }, facts:report.row ? facts(report) : null };
     return report;
   }
-  return { interpret, run, reset, leave: () => { state = {}; } };
+  return { interpret, understand, run, reset, leave: () => { state = {}; } };
 }

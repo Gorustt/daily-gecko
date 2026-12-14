@@ -22,7 +22,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify model-assisted resolution through the existing Guardian service
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify bilingual conversations with live Gemini and real markets
         env:
+          GUARDIAN_CAPTURE: /tmp/guardian-browser
           GUARDIAN_API_URL: ${{ vars.GUARDIAN_API_URL }}
         run: node scripts/verify-conversation.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: guardian-live-chat
+          path: /tmp/guardian-browser/*.png
+          retention-days: 3
