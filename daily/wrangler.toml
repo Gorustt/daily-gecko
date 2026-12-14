@@ -1,0 +1,6 @@
+name = "daily-gecko-feed"
+main = "collector.mjs"
+compatibility_date = "2026-11-01"
+workers_dev = true
+preview_urls = false
+# The deploy job binds a separate EDITION namespace for cached observations.
