@@ -67,13 +67,22 @@ jobs:
           const dir=process.env.RUNNER_TEMP
           const raw=JSON.parse(fs.readFileSync(dir+'/result.json','utf8'))
           const result=raw.deployment||raw.data||raw
-          if(result.claimUrl){
-            const sealed=crypto.publicEncrypt({key:fs.readFileSync(dir+'/owner.pub'),oaepHash:'sha256'},Buffer.from(result.claimUrl))
+          console.log('Vercel target',result.readyState, result.target,'expires',result.expiresAt)
+          const claim=result.claimUrl||raw.claimUrl||fs.readFileSync(dir+'/messages','utf8').match(/https:\/\/vercel\.com\/claim[^\s"'<>]+/)?.[0]
+          if(claim){
+            const sealed=crypto.publicEncrypt({key:fs.readFileSync(dir+'/owner.pub'),oaepHash:'sha256'},Buffer.from(claim))
             console.log('Sealed receipt',sealed.toString('base64'))
           }
-          if(!/^https:\/\/[a-z0-9-]+\.vercel\.app\/?$/.test(result.url))throw Error('No production URL returned: '+Object.keys(raw))
-          console.log('Published',result.url,'expires',result.expiresAt)
-          fs.appendFileSync(process.env.GITHUB_ENV,'PUBLIC_URL='+new URL(result.url).origin+'/\n')
+          function origin(input){
+            if(typeof input!=='string'||!input)return null
+            const u=new URL(input.includes('://')?input:'https://'+input)
+            if(u.protocol!=='https:'||u.username||u.password||u.hostname==='vercel.com')return null
+            return u.origin
+          }
+          const url=origin(result.productionUrl)||origin(result.url)
+          if(!url)throw Error('No deployment URL returned')
+          console.log('Published',url)
+          fs.appendFileSync(process.env.GITHUB_ENV,'PUBLIC_URL='+url+'/\n')
           JS
       - name: Check unauthenticated access and live Cloudflare data
         run: |
