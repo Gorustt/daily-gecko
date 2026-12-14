@@ -1,57 +1,47 @@
-# Guardian AI
+# Daily Gecko
 
-**Investigate a Solana token in one conversation.** Choose the exact mint, test the story against swaps in a specific pool, then ask what a sale near your size looked like. Every result distinguishes reported figures, derived comparisons and questions the data cannot answer.
+**Know what changed, not just what pumped.**
 
-[Run the demo](#run-the-demo) · [Verification](docs/verification.md) · [Architecture](docs/architecture.md) · [CoinGecko and Solana](docs/integrations.md) · [Submission and 2m35s script](docs/hackathon.md)
+[Read the public edition](https://daily-gecko.workspace-ma-0770.chatgpt.site/) · [What Changed?](https://daily-gecko.workspace-ma-0770.chatgpt.site/#changes) · [Submission and demo](daily/SUBMISSION.md)
 
-![Guardian AI chat, December 2026](docs/screenshots/chat-desktop.png)
+Daily Gecko is an independent crypto publication for readers who want to check the numbers behind a headline. No login, model, wallet or trade execution is involved.
 
-## Try a research thread
+- **Daily Brief** generates a UTC edition from market totals, BTC, ETH, SOL, large-cap breadth, standout movers and Solana activity. Click a price to see the sampled seven-day range.
+- **Narrative Radar** compares 18 selected categories by 24-hour cap change and volume. Open a theme for CoinGecko’s leading assets. Category supply and membership can shift, so the figures cannot establish fund flows.
+- **Early Discovery** inspects actual Solana pools. Pace divides the last 5m volume by half the preceding 10m volume only when a full 15m window and positive denominator exist. Coverage and mint metadata vary.
+- **What Changed?** joins saved readings on mint **and** pool. The change in two rolling volumes is different from volume traded between reads. Top-holder and narrative shifts use percentage points. New arrivals are relative to the sample.
 
-1. Type **Check BONK**. If there are several matches, inspect the listing and full mint before choosing. For the example below the mint was `DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263`.
-2. Ask **Is the volume organic?** Inspect the largest initiating address’s share of sampled swap value. Routing and multiple addresses per person limit what this can establish.
-3. Ask **What about $500?** Check single-leg sales within 25% of that amount in the same pool. An empty sample cannot rule out a sale. A past sale cannot guarantee a fill.
-4. Open **Sources & full addresses**. Compare the pool, base mint, quote mint and read times. After a minute, ask **What changed?** for a second observation.
-5. Use **New chat** and **New pairs**. A pool that just launched cannot supply a full one-hour move. Try **Check Bitcoin** or `cg:ethereum` for the global market view.
+## Run it
 
-![A real BONK follow-up that found no comparable sale](docs/screenshots/sale.png)
-
-On 14 December 2026 at 10:42 UTC, the selected Orca pool reported roughly $180,400 in liquidity. Guardian verified 300 rows in the bounded sample and found no qualifying single-leg sale near $500. This is a dated example. Results vary by pool and time.
-
-## Run the demo
-
-Use Node.js 20 or newer. The static research path needs only Node and network access. From the checkout containing this README, run
+Use Node 22+ from the repository root. The publication has no production package dependencies. [Environment example](.env.example) lists an optional port. Leave all legacy keys unset.
 
 ```sh
-npm run demo
+node daily/serve.mjs
+# Open http://127.0.0.1:3811/
 ```
 
-Open <http://127.0.0.1:3100/>. Change the port with `PORT=3200 npm run demo`. No account, model key, wallet or blockchain transaction is required. Browser requests go to CoinGecko, GeckoTerminal and the repository’s public snapshot branch. A rate limit or failed read can leave individual sections unavailable.
+For browser verification, run `npm ci --ignore-scripts`, then `CHROMIUM_PATH=/usr/bin/chromium node daily/check.mjs` in another terminal. Pass the published URL as the last argument to check the live site. Screenshots go to `/tmp/daily-review`.
 
-The static demo uses English intent recognition, deterministic evidence checks and a rule-based choice of follow-up. **Choose the next check** can use Gemini through the [optional Worker](docs/public-demo-bridge.md). The model selects one permitted check. Guardian verifies the data and renders the result. The existing expert chat also requires its configured server. The Agent view shows simulation and saved records. Historical cases are labeled separately.
+## How CoinGecko API is used
 
-## Reproduce the tests
+`daily/feed.mjs` reads CoinGecko `/global`, `/coins/markets`, `/coins/categories`, GeckoTerminal Solana new, trending and multi-pool feeds, and the existing [Guardian collector](https://github.com/Gorustt/long-tail-rebalancer/tree/guardian-data/snapshot).
 
-```sh
-npm ci --ignore-scripts
-npm run build
-npm run typecheck
-npm test
-bash scripts/check-no-secrets.sh .
-npx playwright install chromium
-npm run test:browser
-npm run test:browser -- --live
-npm run test:browser -- --live --bonk --only
-```
+## How Solana is used
 
-Run the live commands separately to respect public limits. The default browser suite intercepts market calls. The two live commands use current responses. Add `--capture` to refresh screenshots from a live run. If Chromium is already installed, use `CHROMIUM_PATH` or the automatic `/usr/bin/chromium` path. On Linux, the full Node suite also uses Bash, Git and flock. It includes optional external probes which may skip on rate limits. See [test evidence](docs/verification.md).
+The discovery feed verifies both sides of Solana DEX pools and binds the base mint to its exact pool address. The change engine compares USD reserves, rolling turnover and token concentration at separate read times. It reuses Guardian’s Solana address, pair and display validation, archived Radar observations, activity summary and mint metadata. [Guardian’s original README](GUARDIAN.md) documents the separate legacy system.
 
-## Release and operations
+## Built during the hackathon, December 14, 2026
 
-The existing [GitHub Pages URL](https://gorustt.github.io/long-tail-rebalancer/) follows `main`. Check its deployed revision before using it to present this branch. Deploy the optional Worker first if using server-backed features. The static review build is independent of production. There is no order placement, automatic trading or new signing path.
+Daily Gecko lives in a separate [directory](daily) on the `daily-gecko/edition` branch. The previous Guardian interface and production branch are unchanged. New work includes the editorial interface and artwork, daily generator, category index, volume pace, comparison engine, timestamp controls and publication Worker. The build reuses the existing Worker delivery pattern. `node daily/build.mjs` outputs `dist/daily/index.mjs`. Bind R2 as `BUCKET` to retain observations across restarts. The deployed site reads the dedicated Cloudflare edition Worker with the project’s server-side CoinGecko Pro integration and a shared KV cache. It uses CoinGecko’s GeckoTerminal-powered `/onchain/networks/solana` endpoints. The public APIs are the fallback and local default. Local use keeps updates in memory. `node daily/capture.mjs` updates the dated recovery copy using public endpoints.
 
-- [Architecture and decisions](docs/architecture.md) and [provider and chain contracts](docs/integrations.md)
-- [Phone home](docs/screenshots/chat-phone.png), [new pools](docs/screenshots/discovery-phone.png), [young pool](docs/screenshots/pool-phone.png), [Bitcoin](docs/screenshots/market-phone.png), [BONK](docs/screenshots/bonk.png) and [saved Radar](docs/screenshots/new-radar.png)
-- [Collector](docs/data-collector.md), [locked decisions](docs/proof-of-decision.md), [discovery](docs/radar-discovery.md), [scoreboard](docs/scoreboard-sb2.md) and [engine reference from the previous release](ENGINE.md)
+The first read after ten minutes triggers a refresh. Each failed feed retains its last observation. Baselines rotate after at least six hours of observed coverage. This is sampled research with gaps, variable provider lag and no guarantees of liquidity or token safety. Figures are in USD. Data by [CoinGecko](https://www.coingecko.com/) and [GeckoTerminal](https://www.geckoterminal.com/).
 
-Market data by [CoinGecko](https://www.coingecko.com/en/api/) and [GeckoTerminal](https://www.geckoterminal.com/). Research and simulation only. No investment advice or guarantee of safety.
+## Release screenshots
+
+Real Chromium captures from December 14, 2026. Current values will differ.
+
+[![Daily Brief on desktop](daily/screenshots/brief-1440.png)](daily/screenshots/brief-1440.png)
+
+| What Changed? on mobile | Narrative Radar | Early Discovery |
+| --- | --- | --- |
+| <img src="daily/screenshots/changes-390.png" width="145" alt="Matched Solana liquidity observations"> | ![Category comparisons](daily/screenshots/radar-1440.png) | ![New and emerging pools](daily/screenshots/discovery-1440.png) |

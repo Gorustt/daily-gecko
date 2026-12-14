@@ -27,10 +27,10 @@ const explain=(k,v)=>`<div class="fact"><span>${k}</span><b>${v}</b></div>`
 const code=t=>t.slice(0,4)+'…'+t.slice(-4)
 const field=(label,value)=>`<div class="label">${label}</div><div class="address">${esc(value)}</div>`
 const section=(id,label,link=true)=>`<div class="section"><h2>${icons[id]}${label}</h2>${link?`<a href="#${id}">View all ${arrow}</a>`:''}</div>`
-const pageTitle=(id,name,line)=>`<div class="intro"><span class="label">${icons[id]} Daily Gecko / ${day(data.global.at)} UTC</span><h1>${name}</h1><p>${line}</p></div>`
+const pageTitle=(id,name,line)=>`<div class="intro"><span class="label">${icons[id]} Daily Gecko / ${day(data.global.at)} UTC</span><h1>${name}</h1><p>${line}</p><a class="credit" href="https://www.coingecko.com/en/" target="_blank" rel="noopener">Data provided by CoinGecko</a></div>`
 const switches=(key,options)=>`<div class="tabs">${options.map(([id,label])=>`<button data-filter="${key}" data-value="${id}" aria-pressed="${filter[key]===id}">${label}</button>`).join('')}</div>`
 const filter={radar:'change',pools:'fresh',change:'reserve',base:'morning'}
-let data, offline=false
+let data, offline=false, finding=''
 const coin=id=>data.coins.rows.find(x=>x.id===id)
 const catBase=r=>data.baseCategories?.rows.find(b=>b.id===r.id&&b.at<r.at)
 function spark(c,big=false){
@@ -57,7 +57,7 @@ function hero(){
  const move=c=>c.change==null?'has no 24h reading':c.change===0?'is flat':(c.change<0?'is down ':'is up ')+Math.abs(c.change).toFixed(2)+'%'
  return `<div class="hero"><div><div class="date label"><span>Daily Brief</span> ${day(g.at,true)}</div>
  <h1>${title}</h1><p>Global market cap ${move(g)} over 24 hours at ${usd(g.cap)}. Bitcoin ${move(btc)}, Ethereum ${move(eth)}, and Solana ${move(sol)}.</p>
- <div class="actions"><button class="primary" data-open="brief">Read full brief ${arrow}</button><button class="source" data-open="sources">Data by <b>CoinGecko</b> <span class="ne" aria-hidden="true">→</span></button></div></div>
+ <div class="actions"><button class="primary" data-open="brief">Read full brief ${arrow}</button><a class="source" href="https://www.coingecko.com/en/" target="_blank" rel="noopener">Data provided by <b>CoinGecko</b> <span class="ne" aria-hidden="true">→</span></a></div></div>
  <img src="assets/gecko.webp" alt="Engraved gecko against a chartreuse globe"></div>${ticker()}
  <div class="split"><section>${section('radar','Narrative Radar')}${radar(true)}</section><section>${section('changes','What Changed?')}${highlights()}</section></div>
  <section class="below">${section('discovery','Early Discovery')}${discovery(true)}</section>`
@@ -139,7 +139,7 @@ function comparisons(k,base='morning'){
  return data.radar.rows.flatMap(c=>{
   const b=older.find(x=>x.pool===c.pool&&x.mint===c.mint)
   if(k==='fresh')return !older.some(x=>x.mint===c.mint)&&c.at>data[base].at?[{k,c,value:c.reserve}]:[]
-  if(!b||c.at<=b.at||c[k]==null||b[k]==null)return []
+  if(!b||b.at>=c.at||c[k]==null||b[k]==null)return []
   if(k==='top'?!(b.infoAt&&c.infoAt>b.infoAt):b[k]<=0)return []
   return [{k,c,b,value:c[k],prev:b[k],d:k==='top'?c[k]-b[k]:100*(c[k]/b[k]-1)}]
  }).sort((a,b)=>k==='fresh'?b.value-a.value:Math.abs(b.value-b.prev)-Math.abs(a.value-a.prev))
@@ -156,22 +156,34 @@ function highlights(){
   <span><b>${esc(r.c.name)}</b> ${k==='category'?'cap momentum':metrics[k].toLowerCase()}<small>${measured(r.prev,k)} → ${measured(r.value,k)}</small></span>${delta(r.d,unit(k))}</button>`
  }).join('')}</div><a class="compare" href="#changes">Compare snapshots ${arrow}</a>`
 }
+function insight(rows,k){
+ if(!rows.length||!['reserve','price','volume'].includes(k))return ''
+ const r=rows[0],{c,b}=r
+ const test=k==='reserve'?'price':'reserve'
+ const diff=c[test]!=null && b[test]>0?100*(c[test]/b[test]-1):null
+ const down=rows.filter(x=>x.d<0).length,up=rows.filter(x=>x.d>0).length
+ const verb=r.d>0?'rose':r.d<0?'fell':'was unchanged'
+ return `<div class="finding"><div class="label">Across ${rows.length} matched pools</div>
+ <p>${metrics[k]} rose in ${up} and fell in ${down}. The largest dollar change was in <b>${esc(c.name)}</b>, where ${metrics[k].toLowerCase()} ${verb}${r.d?' '+Math.abs(r.d).toLocaleString('en-US',{maximumFractionDigits:2})+'%':''}${diff==null?'':` while ${metrics[test].toLowerCase()} moved ${signed(diff)}`}.</p></div>`
+}
 function changes(){
  const {change:k,base}=filter,cat=k==='category',fresh=k==='fresh',rows=comparisons(k,base)
- const info={top:'Top 10 holder share in percentage points (pp). Only refreshed metadata counts. A larger share means higher concentration.',category:'Shift in rolling 24h category cap growth, in percentage points (pp).',volume:'Two readings of rolling 24h turnover. The windows overlap, so the difference is not interval volume.',fresh:'Mints absent from the earlier sample and observed since. They may predate the sample. Ranked by liquidity.',price:'Base token USD price at each observation.',reserve:'USD pool reserves can move with prices as well as deposits or withdrawals.'}
+ const info={top:'Top 10 holder share in percentage points (pp). Only refreshed metadata counts. A larger share means higher concentration.',category:'Shift in rolling 24h category cap growth, in percentage points (pp).',volume:'Two readings of rolling 24h turnover. Overlapping windows do not measure interval volume.',fresh:'Mints absent from the earlier sample and observed since. They may predate the sample. Ranked by liquidity.',price:'Base token USD price at each observation.',reserve:'USD pool reserves can move with prices as well as deposits or withdrawals.'}
  return pageTitle('changes','What Changed?','Two saved observations, side by side. Open a row to inspect the evidence.')+
  switches('change',Object.entries(metrics))+`<div class="period"><span>${when((cat?data.baseCategories:data[base]).at)} &nbsp; → &nbsp; ${when((cat?data.categories:data.radar).at)}</span>${cat?'':switches('base',[['morning','Recent baseline'],['prior','Earlier baseline']])}</div>
- <p class="note">${info[k]} ${!cat&&!fresh?'Matched by Solana mint and pool. Sorted by absolute differences in the original units. Snapshot times above, individual read times inside.':''}</p>
+ ${insight(rows,k)}<p class="note">${info[k]} ${!cat&&!fresh?'Matched by Solana mint and pool. Sorted by absolute differences in the original units. Snapshot times above, individual read times inside.':''}</p>
  <div class="table changes"><div class="tr label"><span>${cat?'Category':'Token · mint'}</span><span>${fresh?'Observed':'Earlier'}</span><span>${fresh?'Liquidity':'Latest'}</span><span>${fresh?'Vol · 24h':'Change'}</span><span></span></div>
- ${rows.map(r=>`<button class="tr" data-open="${action(r,base)}"><span><b>${esc(r.c.name)}</b>${cat?'':`<small>${code(r.c.mint)}</small>`}</span><span>${fresh?clock(r.c.at):measured(r.prev,k)}</span><span>${measured(r.value,k)}</span><span>${fresh?usd(r.c.volume):delta(r.d,unit(k))}</span><span><span class="ne" aria-hidden="true">→</span></span></button>`).join('')||'<p>No distinct comparable readings for this selection. Try another baseline.</p>'}</div>`
+ ${rows.map(r=>`<button class="tr" data-open="${action(r,base)}"><span><b>${esc(r.c.name)}</b>${cat?'':`<small>${code(r.c.mint)}</small>`}</span><span>${fresh?when(r.c.at):measured(r.prev,k)}</span><span>${measured(r.value,k)}</span><span>${fresh?usd(r.c.volume):delta(r.d,unit(k))}</span><span><span class="ne" aria-hidden="true">→</span></span></button>`).join('')||'<p>No distinct comparable readings for this selection. Try another baseline.</p>'}</div>`
 }
 function changeDetail({c,b,k,d,value,prev},base){
  if(k==='category')return category(c)
  const time=x=>when(k==='top'?x.infoAt:x.at)
+ finding=b?`${c.name} on Solana · ${k==='volume'?'Rolling 24h volume':metrics[k]} ${measured(prev,k)} → ${measured(value,k)} (${signed(d,unit(k))}).\n${time(b)} → ${time(c)}\nDaily Gecko · Data provided by CoinGecko\n${gt+c.pool}`:''
  return story('What Changed? · Solana',esc(c.name),`<h3>${metrics[k]} ${b?delta(d,unit(k)):''}</h3>
  ${b?explain(time(b),measured(prev,k)):`<p>This mint was absent from the sample at ${when(data[base].at)}. Its launch date cannot be inferred from this.</p>`}
  ${explain(time(c),measured(value,k))}
  <p>${b?'Matched the same pool and mint in both snapshots.':'New to this sample.'} ${k==='volume'?'These are rolling windows. The difference is not new trade volume.':''} ${k==='top'?'A positive shift means higher concentration. Metadata times can differ from market reads.':''}</p>
+ ${b?'<button class="copy" id="copy">Copy finding with source</button>':''}
  <h3>Market reads</h3>
  <div class="note">${b?when(b.at)+' → ':''}${when(c.at)}</div>
  ${['price','volume','reserve'].map(t=>explain(metrics[t],(b?measured(b[t],t)+' → ':'')+measured(c[t],t))).join('')}
@@ -254,6 +266,11 @@ document.addEventListener('click',e=>{
  if(el?.dataset.open&&data)openStory(el.dataset.open)
  if(el?.dataset.filter){filter[el.dataset.filter]=el.dataset.value;render()}
  if(el?.id==='refresh')update(true)
+ if(el?.id==='copy'){
+  const fallback=()=>{el.outerHTML=`<textarea aria-label="Finding with source" readonly>${esc(finding)}</textarea>`;$('textarea').select()}
+  if(!navigator.clipboard)return fallback()
+  navigator.clipboard.writeText(finding).then(()=>{el.textContent='Copied with source'}).catch(fallback)
+ }
 })
 window.addEventListener('hashchange',()=>{$('dialog').close();render();scrollTo(0,0)})
 update()

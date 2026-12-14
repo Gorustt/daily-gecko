@@ -1,7 +1,7 @@
 // Build injects seed, assets and collect. Keep the full cache private to the Worker.
 let cached, running
 async function refresh(bucket) {
- const key='edition-v1.json'
+ const key='edition-v2.json'
  let old=cached||seed
  if(bucket){
   try {
@@ -10,9 +10,25 @@ async function refresh(bucket) {
   }catch{ console.warn('Snapshot store unavailable') }
  }
  if(Date.now()-old.checked<600000)return old
- const updated=await collect(old)
+ let updated
+ if(bucket){
+  // Prefer the shared, provider-authenticated edition. No keys in the site.
+  try {
+   const response=await fetch('https://daily-gecko-feed.bretta9404122.workers.dev/edition',{
+    redirect:'manual',signal:AbortSignal.timeout(16000)
+   })
+   if(!response.ok)throw Error('Feed offline')
+   const edition=await response.json()
+   if(!(edition.checked>old.checked && edition.global.cap>0 && edition.coins.rows.length && edition.radar.rows.length))throw Error('Stale feed')
+   updated=edition
+   for(const k of edition.failed){
+    if(old[k]?.at>edition[k]?.at)updated[k]=old[k]
+   }
+  }catch{console.warn('Using public market endpoints')}
+ }
+ updated ||= await collect(old)
  if(bucket)try{await bucket.put(key,JSON.stringify(updated))}catch{console.warn('Snapshot write unavailable')}
- console.log('Edition refreshed. Retained sources',updated.failed.join(',')||'none')
+ console.log('Edition refreshed',updated.checked,updated.global.at,updated.coins.at,'Retained sources',updated.failed.join(',')||'none')
  return updated
 }
 export default {

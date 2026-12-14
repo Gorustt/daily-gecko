@@ -15,6 +15,7 @@ try{
   await page.goto(url)
   const d=await (await res).json()
   await page.waitForSelector('.hero')
+  await page.waitForSelector('#refresh:enabled')
   await page.evaluate(()=>document.fonts.ready)
   console.log(width,'Observed',new Date(d.global.at),d.global.cap,d.failed,await page.innerText('h1'))
   const shot=async name=>{
@@ -58,6 +59,10 @@ try{
   await open('.pools button')
   await nav('changes')
   const txt=await open('.changes button')
+  await page.locator('.changes button').first().click()
+  await page.locator('#copy').click()
+  await page.waitForSelector('textarea, #copy:has-text("Copied")')
+  await page.keyboard.press('Escape')
   const a=d.radar.rows.find(r=>txt.includes(r.pool)&&txt.includes(r.mint))
   const b=d.morning.rows.find(r=>r.pool===a.pool&&r.mint===a.mint)
   assert(txt.includes(Math.abs(100*(a.reserve/b.reserve-1)).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})))
