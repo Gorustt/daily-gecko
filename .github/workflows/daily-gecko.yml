@@ -1,0 +1,32 @@
+name: Daily Gecko release check
+on:
+  push:
+    branches: [daily-gecko/edition]
+    paths: ['daily/*.mjs', 'daily/*.js', 'daily/*.css', 'daily/*.html', '.github/workflows/daily-gecko.yml']
+permissions:
+  contents: read
+jobs:
+  public-edition:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    env:
+      CHROMIUM_PATH: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify public event link and track copy
+        continue-on-error: true
+        run: node daily/event.mjs
+      - name: Verify anonymous public edition in Chromium
+        run: node daily/check.mjs https://daily-gecko.workspace-ma-0770.chatgpt.site/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: daily-gecko-release
+          path: /tmp/daily-review/*.png
+          retention-days: 3
