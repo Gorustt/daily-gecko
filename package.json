@@ -3,9 +3,10 @@
     "@solana/web3.js": "^1.98.0",
     "bs58": "^6.0.0"
   },
-  "description": "Autonomous Solana portfolio rebalancer + DCA agent with a rug-pull circuit breaker, powered by CoinGecko API data. Long Tail hackathon (CoinGecko API x Superteam), AI Agents track.",
+  "description": "Evidence-first crypto research chat and Solana token radar powered by CoinGecko and GeckoTerminal.",
   "devDependencies": {
     "@types/node": "^22.0.0",
+    "playwright": "1.62.1",
     "typescript": "^5.7.0"
   },
   "engines": {
@@ -22,11 +23,13 @@
     "radar": "scripts/run-radar-locked.sh",
     "recompute-outcomes": "node dist/scripts/recompute-outcomes.js",
     "start": "node dist/src/agent/index.js",
-    "test": "node --test dist/tests/*.test.js",
+    "test": "node --test dist/tests/*.test.js ask-v2-candidate.test.mjs tests/*.test.mjs",
     "typecheck": "tsc --noEmit",
     "watch": "node dist/src/watch/cli.js",
     "watch:export": "node dist/src/watch/export.js",
-    "watch:replay": "node dist/scripts/watch-replay.js"
+    "watch:replay": "node dist/scripts/watch-replay.js",
+    "demo": "node scripts/demo.cjs",
+    "test:browser": "node scripts/browser-check.cjs"
   },
   "type": "commonjs",
   "version": "0.1.0"

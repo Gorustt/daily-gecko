@@ -820,36 +820,16 @@ export async function handleRequest(
       handleStatic(res, deps, 'index.html', 'text/html; charset=utf-8');
       return;
     }
-    if (method === 'GET' && pathname === '/wallet.js') {
-      handleStatic(res, deps, 'wallet.js', 'text/javascript; charset=utf-8');
-      return;
-    }
-    if (method === 'GET' && pathname === '/practice.js') {
-      handleStatic(res, deps, 'practice.js', 'text/javascript; charset=utf-8');
-      return;
-    }
-    if (method === 'GET' && pathname === '/position.js') {
-      handleStatic(res, deps, 'position.js', 'text/javascript; charset=utf-8');
-      return;
-    }
-    if (method === 'GET' && pathname === '/vault.js') {
-      handleStatic(res, deps, 'vault.js', 'text/javascript; charset=utf-8');
-      return;
-    }
-    if (method === 'GET' && pathname === '/pnlcard.js') {
-      handleStatic(res, deps, 'pnlcard.js', 'text/javascript; charset=utf-8');
-      return;
-    }
-    if (method === 'GET' && pathname === '/text.js') {
-      handleStatic(res, deps, 'text.js', 'text/javascript; charset=utf-8');
-      return;
-    }
-    if (method === 'GET' && pathname === '/app.js') {
-      handleStatic(res, deps, 'app.js', 'text/javascript; charset=utf-8');
-      return;
-    }
-    if (method === 'GET' && pathname === '/style.css') {
-      handleStatic(res, deps, 'style.css', 'text/css; charset=utf-8');
+    // Exact public assets, including the modules used by the Pages build.
+    const assets = [
+      '/agent.css', '/agent.js', '/app.js', '/desk.css', '/desk.mjs',
+      '/identity.mjs', '/movement.mjs', '/exit-evidence.mjs',
+      '/evidence.mjs', '/pnlcard.js', '/position.js', '/practice.js', '/scout.css',
+      '/scout.js', '/style.css', '/text.js', '/vault.js', '/wallet.js',
+    ];
+    if (method === 'GET' && assets.includes(pathname)) {
+      handleStatic(res, deps, pathname.slice(1), pathname.endsWith('.css')
+        ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8');
       return;
     }
     // Unknown route or method. Drain the request body first (see

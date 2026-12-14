@@ -1,12 +1,6 @@
-/* Guardian AI dashboard (final design, Draft D). One page, no framework.
- *
- * Data: the JSON the collector exports to the guardian-data branch every
- * 15 minutes (else the copy bundled with the page, else the local
- * server's read-only API). Every number on screen comes from those files;
- * no verdict is re-derived here (preset verdicts come from the engine).
- * Live answers (AI chat, a live read of an unscored token) go through
- * the public bridge, a small server that keeps the CoinGecko and AI keys.
- * No key or secret is ever in this file.
+/* Guardian AI dashboard. The collector supplies saved Radar and practice data.
+ * The browser runs read-only research via public endpoints or the optional
+ * server bridge. Only the collector sets scored preset decisions.
  */
 (function () {
   'use strict';
@@ -163,7 +157,7 @@
   function bridgeHealth() {
     if (S.mode === 'live') { S.bridge = { ok: true, chat: true, coingecko: false, local: true }; return Promise.resolve(); }
     if (!API) return Promise.resolve();
-    return fetchJSON(API + '/api/health', 5000).then(function (h) { S.bridge = h && h.ok ? h : null; }, function () { S.bridge = null; });
+    return fetchJSON(API + '/api/health', 5000).then(function (h) { S.bridge = h && h.ok ? h : null; window.GuardianDesk?.useBridge(S.bridge?.coingecko && S.bridge?.receipts ? API : ''); }, function () { S.bridge = null; });
   }
   /** Live AI chat (the bridge, or the local server); rejects when off, busy or out of quota. */
   function chatRequest(q, deepMint) {
@@ -344,6 +338,8 @@
   function say(checks, work, fu, id) {
     var th = $('thread'), b = document.createElement('div');
     ASK_PENDING = true;
+    $('restart').disabled = true;
+    $('ask').querySelector('.send').disabled = true;
     b.className = 'bot';
     var t0 = Date.now();
     b.innerHTML = '<details class="steps"><summary>Planned checks</summary><div class="in">' + checks.map(function (c) { return '<span>' + esc(c) + '</span>'; }).join('') + '</div></details><div class="typing">Guardian is checking…</div>';
@@ -351,11 +347,14 @@
     th.scrollTop = th.scrollHeight;
     function finish(html) {
       ASK_PENDING = false;
+      $('restart').disabled = false;
+      $('ask').querySelector('.send').disabled = false;
       var st = b.querySelector('.steps');
       st.open = false;
+      if (!checks.length) st.hidden = true;
       st.querySelector('summary').textContent = 'Request finished in ' + Math.max(0.1, (Date.now() - t0) / 1000).toFixed(1) + 's · planned checks';
       b.querySelector('.typing').outerHTML = '<div class="ansbody">' + html + '</div>';
-      th.scrollTop = Math.max(0, b.offsetTop - th.offsetTop - 8);
+      th.scrollTop += b.getBoundingClientRect().top - th.getBoundingClientRect().top - 8;
     }
     Promise.resolve(work).then(finish, function () { finish('<p>' + (id ? 'Datanya belum bisa dibaca sekarang. Coba lagi sebentar lagi.' : 'I couldn\'t read the data just now. Try again in a minute.') + '</p>'); });
   }
@@ -1346,22 +1345,90 @@
     } catch (e) { return '<p>Ask could not fetch an answer. No conclusion was made.</p>'; }
   }
   function askAi(q) {
-    return bridgeChat(q).then(renderAsk, function () {
+    return bridgeChat(q).then(renderAsk, function (err) {
+      if (/LIMIT|429/.test(String(err))) return '<p>The AI limit was reached. Try a pool address for a public market check, or come back later.</p>';
       LAST = null; LAST_MOVE = null; LAST_MARKET = null; LAST_MARKET_PAIR = null; LAST_POOL_HOURS = null; LAST_EXIT = null;
       return '<p>I couldn’t verify an answer just now. Try again or paste the exact Solana token address.</p>';
     });
   }
-  function ask(question, displayQuestion, recordedCase) {
+  function clearFocus() {
+    LAST = LAST_MOVE = LAST_MARKET = LAST_MARKET_DAYS = LAST_MARKET_PAIR = LAST_POOL_HOURS = LAST_EXIT = LAST_CANDS = ASK_V2_CONTEXT = null;
+    $('scope').textContent = 'Research thread';
+  }
+  function restart() {
+    if (ASK_PENDING) return;
+    clearFocus();
+    ASK_OBSERVATIONS.clear();
+    window.GuardianDesk?.reset();
+    $('thread').replaceChildren();
+    $('hello').hidden = $('cats').hidden = $('ask-activity').hidden = false;
+    $('chat').classList.add('fresh');
+    $('q').value = '';
+    $('q').focus();
+  }
+  function askDesk(q, binding) {
+    const desk = window.GuardianDesk;
+    if (!desk) return false;
+    const prompt = S.bridge?.chat ? q : q.replace(/^check (1h|24h) (?:trade activity|price move) for /i, 'Why is it moving $1 ');
+    const plan = desk.interpret(prompt, binding);
+    if (!plan) {
+      desk.leave();
+      return false;
+    }
+    clearFocus();
+    const select = S.bridge?.nextCheck && API ? async function (summary) {
+      const response = await fetch(API + '/api/next-check', { method:'POST', headers:{ 'Content-Type':'application/json' },
+        body:JSON.stringify(summary), signal:AbortSignal.timeout(6000) });
+      return response.ok ? (await response.json()).tool : null;
+    } : null;
+    const work = desk.run(plan, select).then(function (r) {
+      if (r.row) {
+        LAST = r.row.mint;
+        $('scope').textContent = (r.row.symbol || short(LAST)) + ' · Pool ' + short(r.row.address);
+      }
+      if (r.id) {
+        LAST_MARKET = r.id;
+        $('scope').textContent = 'CoinGecko · ' + r.id;
+      }
+      let html = desk.render(r, D.by, S.bridge?.chat && !S.bridge.local);
+      if (r.error) {
+        const mint = plan.expected || plan.address;
+        const t = mint && D.by[mint];
+        if (t && t.at && (!plan.expected || plan.kind !== 'pool' || t.raw.pool === plan.address)) {
+          html += '<p class="foot">Saved Radar observation · ' + esc(when(t.at)) + ' · Separate from this failed read</p>' + tokenCard(t);
+        }
+        if (plan.list && D.T.length) {
+          const rows = plan.list === 'new' ? D.T.filter(x => isNum(x.age) && x.age >= 0 && x.age < 24).sort((a,b) => a.age-b.age)
+            : D.T.filter(x => isNum(x.rank));
+          html += '<p class="foot">Saved Radar · ' + esc(when(D.raw.radar.generatedAt)) + ' · ' +
+            (plan.list === 'new' ? 'Youngest tracked pools under 24h' : 'Previously trending') + '</p>' +
+            rows.slice(0,4).map(x => trow(x)).join('') + '<button class="lnk" data-go="radar">See saved Radar results</button>';
+        }
+      }
+      return html;
+    });
+    say(plan.error ? [] : plan.next ? ['Choose a follow-up', 'Recheck the same pool'] : plan.list ? ['Read Solana pools', 'Verify both token addresses'] :
+      plan.id || plan.global ? ['Resolve the CoinGecko listing', 'Check quote timestamps'] :
+      ['Verify pool and mint', 'Check available evidence'], work, null, false);
+    return true;
+  }
+  function ask(question, displayQuestion, recordedCase, binding) {
     var q = String(question || '').trim().slice(0, 300);
     if (!q || ASK_PENDING) return;
     if (S.view !== 'home') go('home');
-    var h = $('hello'); if (h) h.remove();
-    var cs = $('cats'); if (cs) cs.remove();
+    var h = $('hello'); if (h) h.hidden = true;
+    var cs = $('cats'); if (cs) cs.hidden = true;
     var ch = $('chat'); if (ch) ch.classList.remove('fresh');
     var feed = $('ask-activity'); if (feed) { feed.open = false; feed.hidden = true; }
     var th = $('thread'), u = document.createElement('div');
+    th.querySelectorAll?.('[data-q="Choose the next check"]').forEach(button => button.remove());
     u.className = 'me'; u.textContent = displayQuestion || q; th.appendChild(u);
     th.scrollTop = th.scrollHeight;
+    if (typeof window !== 'undefined' && recordedCase) {
+      window.GuardianDesk?.leave();
+      clearFocus();
+      $('scope').textContent = 'Recorded case · Historical';
+    }
     if (recordedCase === 'triplet') {
       LAST = null; LAST_MOVE = null; LAST_MARKET = null; LAST_MARKET_PAIR = null; LAST_EXIT = null; // The replay never sets a live token context.
       var recorded = recordedTripleT();
@@ -1381,12 +1448,14 @@
     var mints = exactAskMints(q);
     var trendShortcut = /^(?:what(?:'s| is) trending(?: today)?|trending)[?.!]*$/i.test(q);
     var activityShortcut = /^(?:what did you buy today|what did you do today)[?.!]*$/i.test(q);
-    if (trendShortcut) { LAST = null; LAST_MOVE = null; LAST_MARKET = null; LAST_MARKET_PAIR = null; LAST_POOL_HOURS = null; LAST_EXIT = null; say(['Saved CoinGecko trends'], trendAnswer(false), 'gen', false); return; }
-    if (activityShortcut) { LAST = null; LAST_MOVE = null; LAST_MARKET = null; LAST_MARKET_PAIR = null; LAST_POOL_HOURS = null; LAST_EXIT = null; say(['Guardian practice activity'], activityAnswer(false), 'agent', false); return; }
     if (S.bridge && S.bridge.chat && new URLSearchParams(location.search).get('ask') === 'v2') {
       say(['Understand the question', 'Verify the asset', 'Check evidence'], askAiPreview(q), null, false);
       return;
     }
+    if (typeof askDesk === 'function' && askDesk(q, binding)) return;
+    if (typeof window !== 'undefined') $('scope').textContent = 'Research thread';
+    if (trendShortcut) { LAST = null; LAST_MOVE = null; LAST_MARKET = null; LAST_MARKET_PAIR = null; LAST_POOL_HOURS = null; LAST_EXIT = null; say(['Saved CoinGecko trends'], trendAnswer(false), 'gen', false); return; }
+    if (activityShortcut) { LAST = null; LAST_MOVE = null; LAST_MARKET = null; LAST_MARKET_PAIR = null; LAST_POOL_HOURS = null; LAST_EXIT = null; say(['Guardian practice activity'], activityAnswer(false), 'agent', false); return; }
     if (S.bridge && S.bridge.chat) {
       // The Worker resolves names and intent before the wallet or any generic answer.
       say(['Resolve the question and check available evidence'], askAi(q), null, false);
@@ -1396,7 +1465,7 @@
     if (displayQuestion) { say([], '<p>The live evidence check is unavailable right now. No conclusion was made.</p>', null, false); return; }
     var t = mints.length === 1 && D.by[mints[0]];
     if (t) { say(['Saved Radar snapshot'], tokenAnswer(t, q, false, false), 'tok', false); return; }
-    say([], '<p>Live Ask is unavailable. Use Radar to check the saved results. I won’t guess a token from its name.</p>', null, false);
+    say([], '<p>I need a specific asset or pool for public research. Try “Check BONK”, paste a Solana address or ask for “new pairs”. The AI bridge is offline.</p>', null, false);
   }
 
   /* ---------- carousel (never touched by the chat) ---------- */
@@ -1479,9 +1548,9 @@
         '<p class="foot rlist-n">CoinGecko trending, ' + ({ m5: '5m', h1: '1h', h6: '6h', h24: '24h' })[S.tw] + ' window, read ' + esc(ago(tw.fetchedAt)) + '.</p>' : '<div class="empty">No data yet.</div>';
       return;
     }
-    var list = D.T.filter(function (t) { return f === 'checked' ? true : shown(t).v === f || (f === 'Avoid' && (t.v === 'Avoid' || shown(t).cls === 'Getout')); });
-    list = list.slice().sort(function (a, b) { return (b.mc || 0) - (a.mc || 0); });
-    $('rlist').innerHTML = list.length ? list.map(function (t) { return trow(t); }).join('') : '<div class="empty">No token here right now.</div>';
+    var list = D.T.filter(function (t) { return f === 'young' ? isNum(t.age) && t.age >= 0 && t.age < 24 : f === 'checked' ? true : shown(t).v === f || (f === 'Avoid' && (t.v === 'Avoid' || shown(t).cls === 'Getout')); });
+    list = list.slice().sort(function (a, b) { return f === 'young' ? a.age - b.age : (b.mc || 0) - (a.mc || 0); });
+    $('rlist').innerHTML = list.length ? (f === 'young' ? '<p class="foot rlist-n">Saved Radar · pools under 24h, youngest first. Pool age can differ from token age.</p>' : '') + list.map(function (t) { return trow(t); }).join('') : '<div class="empty">No token here right now.</div>';
   }
   function liteItem(m) {
     var ws = ['h24', 'h6', 'h1', 'm5'];
@@ -1494,7 +1563,7 @@
       (it ? '<div class="tiles">' + tile('Liquidity', usd(t.liq)) + tile('Vol 24h', usd(t.vol)) + tile('1h %', pct(t.chg1h), isNum(t.chg1h) ? (t.chg1h < 0 ? 'dn' : 'up') : '') + tile('24h %', pct(t.chg24h), isNum(t.chg24h) ? (t.chg24h < 0 ? 'dn' : 'up') : '') + '</div>' : '') +
       (extra && extra.reason ? '<div class="card pad"><b>' + esc(extra.title || 'Why Scout flagged it') + '</b><p class="foot" style="margin:4px 0 0">' + esc(extra.reason) + '</p></div>' : '') +
       '<div class="card pad"><p style="margin:0">Guardian hasn\'t scored this token yet, so there is no verdict and no honeypot check. It scores trending tokens on its radar, usually within 15 minutes.</p></div>' +
-      paperHtml(null) +
+      '<div class="next-actions"><button data-q="Check mint ' + esc(m) + '">Research in chat</button></div>' + paperHtml(null) +
       '<p class="foot" style="margin-top:10px">Data by CoinGecko API. Simulation only, not financial advice.</p>');
   }
 
@@ -1563,7 +1632,11 @@
     var b = t.brief || {};
     var line = function (x) { return '<li>' + esc(minus(x.text || x)) + (x.source ? ' <span class="foot">' + esc(x.source) + '</span>' : '') + '</li>'; };
     var ex = t.exit && t.exit.sizes.length ? '<details><summary>Honeypot check</summary><div class="in mono">' + t.exit.sizes.map(function (s) { return dollars(s[0]) + ' → ' + dollars(s[1]); }).join(' · ') + '<div class="foot">Jupiter sell quotes, quote only, nothing signed' + (t.exit.at ? ', ' + ago(t.exit.at) : '') + '.</div></div></details>' : '';
-    sheet(tokenCard(t, { noMore: true }) + paperHtml(t) +
+    const pool = t.raw.pool;
+    const again = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(pool || '') ? 'pool ' + pool : 'mint ' + m;
+    sheet('<div class="next-actions"><button data-q="Check ' + esc(again) + '" data-ask-label="Research ' + esc(nameOf(t)) + ' in chat">Research in chat</button></div>' +
+      '<p class="foot">Saved check · ' + esc(when(t.at)) + ' · Safety confidence ' + (isNum(t.raw.safetyConfidence) ? esc(t.raw.safetyConfidence) + '%' : 'unknown') + '</p>' +
+      tokenCard(t, { noMore: true }) + paperHtml(t) +
       '<div class="card"><details><summary>Why ' + esc(shown(t).v) + '?</summary><div class="in">' + esc(t.why) + '. ' + (t.whyLong && t.whyLong !== t.why ? esc(cap(t.whyLong)) + '. ' : '') + 'Safety ' + (isNum(t.safety) ? Math.round(t.safety) : '—') + ' · Upside ' + (isNum(t.up) ? Math.round(t.up) : '—') + ' (' + NAMES[S.preset] + ' needs ' + CFG[S.preset].safetyMin + ' and ' + CFG[S.preset].opportunityMin + ').' +
       ((b.reds || []).length ? '<p><b>Red flags</b></p><ul>' + b.reds.map(line).join('') + '</ul>' : '') + ((b.greens || []).length ? '<p><b>Good signs</b></p><ul>' + b.greens.map(line).join('') + '</ul>' : '') + '</div></details>' + ex +
       ((b.watch || []).length ? '<details><summary>What Watch looks for</summary><div class="in"><ul>' + b.watch.map(line).join('') + '</ul></div></details>' : '') +
@@ -1911,7 +1984,7 @@
   function header() {
     var on = agentLive();
     $('agentpill').className = 'agentpill' + (on ? '' : ' off');
-    $('ptxt').textContent = on ? 'Agent active' : S.mode === 'offline' ? 'Offline' : 'Agent delayed';
+    $('ptxt').textContent = on ? 'Radar · ' + ago(lastCheck()) : S.mode === 'offline' ? 'Radar offline' : 'Radar delayed';
   }
   function openStatus() {
     var a = D.act, lc = lastCheck(), on = agentLive(), n = store('notify') === '1';
@@ -1940,8 +2013,8 @@
     }
     var br = S.bridge, lc = lastCheck();
     var row = function (l, v) { return '<div class="mrow"><div>' + l + '</div><span class="v">' + v + '</span></div>'; };
-    sheet('<h2>Settings</h2><div class="card">' + row('Market data', 'CoinGecko API (Analyst plan), key kept on the server') + row('Data as of', lc ? esc(when(lc)) : '—') + row('Live AI chat', br && br.chat ? 'On' : 'Off, answers use saved data') +
-      row('Chat limit', '300 questions a day for everyone, 6 a minute') + row('Time zone', esc(TZ)) + '</div>' +
+    sheet('<h2>Settings</h2><div class="card">' + row('Market data', 'CoinGecko & GeckoTerminal') + row('Data as of', lc ? esc(when(lc)) : '—') + row('Live AI chat', br && br.chat ? 'On' : 'Off · public lookups and saved data') +
+      row('Public reads', 'Up to 20 per provider per minute in this tab') + row('Time zone', esc(TZ)) + '</div>' +
       '<div class="card"><div class="mrow"><div>My strategy<small>changes the verdicts you see</small></div><span class="v">' + NAMES[S.preset] + '</span></div><button type="button" class="mrow" id="reset-local"><div>Clear this device\'s saved choices<small>strategy, notifications, watched tokens</small></div></button></div>' +
       '<p class="foot" style="margin-top:10px">Data by CoinGecko API. Simulation only, not financial advice.</p>');
   }
@@ -1958,7 +2031,7 @@
   /* ---------- nav ---------- */
   function go(v) {
     S.view = v;
-    [].forEach.call($('tabs').children, function (b) { var on = b.getAttribute('data-v') === v; b.className = on ? 'on' : ''; b.setAttribute('aria-current', on ? 'page' : 'false'); });
+    [].forEach.call($('tabs').querySelectorAll('[data-v]'), function (b) { var on = b.getAttribute('data-v') === v; b.className = on ? 'on' : ''; b.setAttribute('aria-current', on ? 'page' : 'false'); });
     ['home', 'radar', 'agent', 'watch'].forEach(function (x) { $('v-' + x).className = 'view' + (x === v ? ' on' : ''); });
     window.scrollTo(0, 0);
   }
@@ -1978,6 +2051,7 @@
     document.documentElement.style.setProperty('--chrome', h + 'px');
   }
   function bind() {
+    $('restart').addEventListener('click', restart);
     $('tabs').addEventListener('click', function (e) { var b = e.target.closest('[data-v]'); if (b) go(b.getAttribute('data-v')); });
     $('ask').addEventListener('submit', function (e) { e.preventDefault(); if (ASK_PENDING) return; var v = $('q').value; $('q').value = ''; ask(v); });
     $('twin').addEventListener('click', function (e) {
@@ -2032,7 +2106,7 @@
       var gp = e.target.closest('[data-gp]');
       if (gp) { openGuardianPos(gp.getAttribute('data-gp')); return; }
       var dpb = e.target.closest('[data-deep]');
-      if (dpb) { e.preventDefault(); askDeep(dpb.getAttribute('data-deep'), dpb.getAttribute('data-sym') || ''); return; }
+      if (dpb) { e.preventDefault(); if (ASK_PENDING) return; window.GuardianDesk?.leave(); askDeep(dpb.getAttribute('data-deep'), dpb.getAttribute('data-sym') || ''); return; }
       var exitReplay = e.target.closest('[data-exit-replay]');
       if (exitReplay) {
         e.preventDefault();
@@ -2048,7 +2122,7 @@
         return;
       }
       var q = e.target.closest('[data-q]');
-      if (q) { e.preventDefault(); ask(q.getAttribute('data-q'), q.getAttribute('data-ask-label')); return; }
+      if (q) { e.preventDefault(); if (q.closest('#sheet')) closeSheet(); ask(q.getAttribute('data-q'), q.getAttribute('data-ask-label'), null, q.dataset); return; }
       var pb = e.target.closest('[data-pb]');
       if (pb) { e.preventDefault(); if (!pb.disabled) pbClick(pb); return; }
       var tk = e.target.closest('[data-tok]');
@@ -2090,14 +2164,24 @@
   }
   function start() {
     bind(); fit();
-    detect().then(function () {
-      bridgeHealth();
-      if (S.mode === 'offline') { header(); $('thread').insertAdjacentHTML('beforeend', '<p class="foot">No data source reached. Run the server locally (README) or try again later.</p>'); return; }
-      return load();
-    });
-    // Fresh data every 5 minutes while the page is open; the collector runs every 15.
-    setInterval(function () { if (document.hidden || S.mode === 'offline') return; S.cache = {}; fetchJSON((S.base || RAW) + 'meta.json', 6000).then(function (m) { S.meta = m; }, function () { /* keep */ }).then(load); }, 5 * 60000);
-    if (window.GuardianWallet && typeof window.GuardianWallet.startAlerts === 'function') window.GuardianWallet.startAlerts(get);
+    if (API) bridgeHealth();
+    function initialize() {
+      return detect().then(function () {
+        if (!API || S.mode === 'live') bridgeHealth();
+        if (S.mode === 'offline') { header(); return; }
+        window.GuardianWallet?.startAlerts?.(get);
+        return load();
+      });
+    }
+    initialize();
+    // Retry snapshot discovery after a transient outage. Do not start
+    // wallet alerts before a snapshot base or local server is selected.
+    setInterval(function () {
+      if (document.hidden) return;
+      S.cache = {};
+      if (S.mode === 'offline') { initialize(); return; }
+      fetchJSON((S.base || RAW) + 'meta.json', 6000).then(function (m) { S.meta = m; }, function () { /* keep */ }).then(load);
+    }, 5 * 60000);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();

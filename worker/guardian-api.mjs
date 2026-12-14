@@ -1,3 +1,4 @@
+import { validateEvidence, selectNext } from './next-check.mjs';
 import { explainPricePools, explainTradeSample } from './ask-movement-copy.mjs';
 import { tokenOverview } from './ask-overview.mjs';
 import { ask as askV2, intents as askV2Intents } from './ask-v2.mjs';
@@ -14,7 +15,8 @@ import { selectExitPool } from './exit-evidence.mjs';
  *                         from an allowlist of the endpoints Guardian uses
  *                         (My wallet reads a pasted wallet's balances and its
  *                         trades in one token: read only, nothing signed)
- *   POST /api/chat        live AI chat, answered from Guardian's saved radar
+ *   POST /api/chat        expert analysis using market and saved evidence
+ *   POST /api/next-check  return one validated follow-up tool name
  *   GET  /api/quote       a Jupiter quote for a practice buy or sell (USDC side),
  *                         quote only: no taker, no transaction, nothing signed
  *
@@ -131,7 +133,7 @@ export function cgRoute(path, searchParams, opts) {
   const q = [];
   for (const [k, v] of searchParams || []) {
     // Name search: Solana only, a short plain name (spaces allowed).
-    if (hit.search && k === 'query' && /^[A-Za-z0-9 _.-]{2,32}$/.test(v)) { q.push([k, v]); continue; }
+    if (hit.search && k === 'query' && (/^[\p{L}\p{N} _.-]{2,60}$/u.test(v) && (!/^[A-Za-z0-9]{32,}$/.test(v) || validChatAddress(v)))) { q.push([k, v]); continue; }
     if (hit.search && k === 'network' && v === 'solana') { q.push([k, v]); continue; }
     if (hit.search && (k === 'query' || k === 'network')) return { error: 'BAD_QUERY' };
     if (!CG_PARAMS.has(k) || !/^[A-Za-z0-9_,.:-]{1,64}$/.test(v)) return { error: 'BAD_QUERY' };
@@ -212,7 +214,7 @@ function json(body, status, extra) {
 function corsHeaders(env, origin) {
   const list = String(env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
   if (!origin || !list.includes(origin)) return null;
-  return { 'access-control-allow-origin': origin, 'access-control-allow-methods': 'GET, POST, OPTIONS', 'access-control-allow-headers': 'content-type', 'access-control-max-age': '86400', vary: 'Origin' };
+  return { 'access-control-allow-origin': origin, 'access-control-allow-methods': 'GET, POST, OPTIONS', 'access-control-allow-headers': 'content-type', 'access-control-max-age': '86400', 'access-control-expose-headers':'x-guardian-cache, x-guardian-retrieved, retry-after', vary: 'Origin' };
 }
 
 function withCors(res, cors) {
@@ -270,9 +272,14 @@ async function cgFetch(env, route, ip, ctx, timeoutMs = 10000) {
   } catch (_) {
     return json({ error: 'UPSTREAM_UNAVAILABLE', fallback: 'snapshot' }, 502);
   }
+  if (!up.ok) {
+    // Provider errors may contain operational details. Return only status and retry guidance.
+    if (up.status === 429) return json({ error:'RATE_LIMITED' },429,{ 'retry-after':'60' });
+    return json({ error:'UPSTREAM_UNAVAILABLE' },up.status);
+  }
   const body = await up.text();
   const ttl = q.level === 1 ? 300 : 60;
-  const res = new Response(body, { status: up.status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': `public, max-age=${ttl}`, 'x-guardian-cache': 'miss', 'x-data-source': 'CoinGecko API' } });
+  const res = new Response(body, { status: up.status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': `public, max-age=${ttl}`, 'x-guardian-cache': 'miss', 'x-guardian-retrieved':new Date().toISOString(), 'x-data-source': 'CoinGecko API' } });
   if (up.ok && cache) {
     const put = cache.put(cacheKey, res.clone());
     if (ctx && ctx.waitUntil) ctx.waitUntil(put); else await put;
@@ -1460,6 +1467,21 @@ async function handleChat(req, env, ip, ctx) {
 
 /* ---------- entry ---------- */
 
+async function handleNextCheck(req, env, ip) {
+  if (!env.CHAT_API_KEY) return json({ error:'NOT_CONFIGURED' },503);
+  const raw = await req.text();
+  if (raw.length > 1024) return json({ error:'TOO_LARGE' },413);
+  let facts;
+  try { facts = validateEvidence(JSON.parse(raw)); } catch {}
+  if (!facts) return json({ error:'BAD_EVIDENCE' },400);
+  if (!(await allowed(env.CHAT_LIMITER, mem.hits,'chat:' + ip,6))) return json({ error:'CHAT_RATE_LIMITED' },429);
+  const count = await chatCount(env);
+  if (count.n >= Number(env.CHAT_DAILY_LIMIT || 300)) return json({ error:'CHAT_DAILY_LIMIT' },429);
+  await count.bump();
+  const tool = await selectNext(env,facts,timed);
+  return tool ? json({ tool }) : json({ error:'NO_SELECTION' },503);
+}
+
 async function handleAskV2(req, env, ip, ctx) {
   if (env.ASK_V2_PREVIEW !== '1') return json({error:'NOT_FOUND'},404);
   let body;
@@ -1662,12 +1684,14 @@ export default {
     let res;
     if (url.pathname === '/api/health' && req.method === 'GET') {
       const q = env.COINGECKO_API_KEY ? await quota(env) : { level: 0, usedPct: null };
-      res = json({ ok: true, coingecko: !!env.COINGECKO_API_KEY, brake: q.level, usedPct: q.usedPct, chat: !!env.CHAT_API_KEY, globalLimit: !!env.GUARDIAN_KV, model: env.CHAT_API_KEY ? (env.CHAT_MODEL || 'gemini-3.1-flash-lite') : null, cacheSec: q.level === 1 ? 300 : 60 });
+      res = json({ ok: true, coingecko: !!env.COINGECKO_API_KEY, receipts: true, nextCheck: !!env.CHAT_API_KEY, brake: q.level, usedPct: q.usedPct, chat: !!env.CHAT_API_KEY, globalLimit: !!env.GUARDIAN_KV, model: env.CHAT_API_KEY ? (env.CHAT_MODEL || 'gemini-3.1-flash-lite') : null, cacheSec: q.level === 1 ? 300 : 60 });
     } else if (url.pathname.startsWith('/api/cg/') && req.method === 'GET') {
       const route = cgRoute(url.pathname.slice('/api/cg'.length), url.searchParams);
       res = route.error ? json({ error: route.error }, 404) : await cgFetch(env, route, ip, ctx);
     } else if (url.pathname === '/api/quote' && req.method === 'GET') {
       res = await handleQuote(url, env, ip, ctx);
+    } else if (url.pathname === '/api/next-check' && req.method === 'POST') {
+      res = await handleNextCheck(req, env, ip);
     } else if (url.pathname === '/api/ask-v2' && req.method === 'POST') {
       res = await handleAskV2(req, env, ip, ctx);
     } else if (url.pathname === '/api/chat' && req.method === 'POST') {

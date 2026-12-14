@@ -1,18 +1,17 @@
-# Public demo bridge (P0-8)
+# Optional Cloudflare Worker
 
-The public page on GitHub Pages has no server, so it cannot hold an API
-key. The bridge is a small Cloudflare Worker (free plan) that holds the
-keys and gives the page three read-only routes:
+Run the public-data chat without credentials using `npm run demo`. To enable server-backed analysis, deploy [the Worker](../worker/guardian-api.mjs) and set the public origin as described below. The page probes health before it enables Worker tools. The private static review deployment does not contain a bridge address.
 
-| Route | What it does |
+| Route | Scope |
 |---|---|
-| `GET /api/health` | Which parts are on, the chat model, and the CoinGecko quota brake. Never shows a key. |
-| `GET /api/cg/<path>` | One CoinGecko onchain read, Solana only, from an allowlist of the endpoints Guardian uses (token, info, pools, top holders, holders chart, top traders, pool, trades, OHLCV, trending, new pools, token price). Wallet endpoints are not allowed. |
-| `POST /api/chat` | Live AI chat. The answer is written only from Guardian's saved radar numbers (or, for a contract address Guardian has not scored, live CoinGecko numbers with the verdict "Not enough data"). The verdict always comes from Guardian's locked rules, never from the AI. |
+| `GET /api/health` | Enabled features, model name, quota and cache policy. The browser checks `coingecko` plus `receipts` for onchain routing and `nextCheck` for follow-up selection. |
+| `GET /api/cg/<path>` | Allowlisted Solana onchain calls, including search, pools, swaps, candles and metadata. The existing wallet view also supports read-only Solana balance and trade queries subject to provider entitlement. |
+| `POST /api/next-check` | Bounded numeric evidence, availability flags and a fixed intent. Returns one validated tool name. Errors trigger a labeled local choice. |
+| `POST /api/chat` | Existing research and expert queries, including saved Radar evidence and live market reads. The server may send question text and evidence to the configured model. Avoid entering secrets or private information. |
+| `POST /api/ask-v2` | Existing opt-in experimental path when enabled. Excluded from the default demo. |
+| `GET /api/quote` | Existing practice quote, no signing or order execution. |
 
-Code: [`worker/guardian-api.mjs`](../worker/guardian-api.mjs) (no
-dependencies). Config: [`worker/wrangler.toml`](../worker/wrangler.toml).
-Tests: `tests/worker-bridge.test.ts`.
+[Worker configuration](../worker/wrangler.toml) defaults to the Pro host. Set `COINGECKO_TIER` to `demo` for a Demo credential. The tier setting does not imply entitlement. Health flags indicate configuration, so test each enabled feature on the deployed origin.
 
 ## Limits
 
@@ -28,8 +27,7 @@ Tests: `tests/worker-bridge.test.ts`.
   - at 80%, every live CoinGecko read stops, so the collector keeps its
     budget.
 - Only `https://gorustt.github.io` may call it from a browser (CORS).
-- When the bridge is down, busy or braked, the page answers from the saved
-  snapshot, as before.
+- The monthly brake depends on an available Pro usage response. With no usage response the per-IP limits remain. A failed or braked bridge read stays unavailable. Eligible saved observations appear separately.
 
 ## Setup (owner, once, free)
 
@@ -40,7 +38,7 @@ Tests: `tests/worker-bridge.test.ts`.
    (Workers & Pages overview, right side).
 3. In the GitHub repo → Settings → Secrets and variables → Actions:
    - Secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`.
-   - (Already there: `COINGECKO_API_KEY`, `CHAT_API_KEY`. The deploy job
+   - (Check `COINGECKO_API_KEY` and `CHAT_API_KEY` for the services you own. The deploy job
      copies them into the Worker as Worker secrets.)
 4. Run **Deploy public demo bridge (Cloudflare Worker)** in the Actions
    tab. The log shows the Worker address,

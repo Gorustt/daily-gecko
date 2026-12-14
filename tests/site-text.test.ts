@@ -287,19 +287,22 @@ test('Ask progress separates plans from actual checks and displays partial or fa
     const summary = { textContent: '' };
     const typing = { outerHTML: '' };
     const steps = { open: true, querySelector: () => summary };
-    const bot = { innerHTML: '', offsetTop: 10, querySelector: (sel: string) => sel === '.steps' ? steps : typing };
-    const thread = { appendChild: () => {}, scrollHeight: 10, scrollTop: 0, offsetTop: 0 };
+    const bot = { innerHTML: '', offsetTop: 10, getBoundingClientRect: () => ({top:10}), querySelector: (sel: string) => sel === '.steps' ? steps : typing };
+    const send = { disabled: false };
+    const thread = { appendChild: () => {}, scrollHeight: 10, scrollTop: 0, offsetTop: 0, querySelector: () => send, getBoundingClientRect: () => ({top:0}) };
     const say = runInNewContext(src + '\nsay', { $: () => thread, document: { createElement: () => bot }, esc: (x: string) => x }) as (checks: string[], work: Promise<string>) => void;
     let resolve!: (html: string) => void;
     let reject!: (reason: Error) => void;
     const work = new Promise<string>((ok, bad) => { resolve = ok; reject = bad; });
     say(['CoinGecko', 'Honeypot check'], work);
+    assert.equal(send.disabled, true);
     assert.match(bot.innerHTML, /Planned checks/);
     assert.doesNotMatch(bot.innerHTML, /✓|Checked 2 sources/);
     if (fails) reject(new Error('offline'));
     else resolve('<p>CoinGecko answered. Honeypot: Not checked.</p>');
     await work.catch(() => null);
     await new Promise<void>((done) => setImmediate(done));
+    assert.equal(send.disabled, false);
     assert.match(summary.textContent, /Request finished .*planned checks/);
     assert.doesNotMatch(summary.textContent, /Checked 2 sources/);
     assert.match(typing.outerHTML, fails ? /couldn't read the data/ : /Honeypot: Not checked/);
@@ -325,13 +328,13 @@ test('Ask clears welcome prompts and folds away market activity after the first 
   const app = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
   const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
   const css = fs.readFileSync(path.join(dir, 'style.css'), 'utf8');
-  // Two optional examples sit below the primary input.
-  assert.equal((html.match(/class="cat"[^>]*data-(?:q|case)=/g) || []).length, 2);
+  // Three live starters, separate from the historical cases.
+  assert.equal((html.match(/<button type="button" data-q=/g) || []).length, 3);
   assert.match(html, /<h1>Ask Guardian<\/h1>/);
-  assert.match(html, /<p class="disc">Simulation only · not financial advice<\/p>/);
+  assert.match(html, /<p class="disc">Read-only research · Simulation only · Not financial advice<\/p>/);
   const ask = app.slice(app.indexOf('  function ask('), app.indexOf('/* ---------- carousel'));
-  assert.match(ask, /\$\('hello'\)[^;]*;\s*if \(h\) h\.remove\(\)/);
-  assert.match(ask, /\$\('cats'\)[^;]*;\s*if \(cs\) cs\.remove\(\)/);
+  assert.match(ask, /\$\('hello'\)[^;]*;\s*if \(h\) h\.hidden = true/);
+  assert.match(ask, /\$\('cats'\)[^;]*;\s*if \(cs\) cs\.hidden = true/);
   assert.doesNotMatch(ask, /\$\('c[123]'\)/, 'the chat never writes into the carousel');
   assert.match(ask, /feed\.open = false; feed\.hidden = true/);
   // AI Chat doesn't scroll; only its box does. The Radar card fills the first screen with its tabs,
@@ -361,7 +364,8 @@ test('design D: the agent action leads the verdict, and screen words stay plain'
   assert.ok(card.indexOf('if (!top)') < card.indexOf('You can get out.'));
   // No API path, file name or version code on screen; the key never reaches the browser.
   assert.doesNotMatch(app, /'[^']*\b(pf2|p4-v\d|sb\d|rv1)\b[^']*'/);
-  assert.match(app, /CoinGecko API \(Analyst plan\), key kept on the server/);
+  assert.match(app, /CoinGecko & GeckoTerminal/);
+  assert.doesNotMatch(app, /Analyst plan/);
   assert.doesNotMatch(app, /x-cg-pro-api-key|COINGECKO_API_KEY/);
 });
 
@@ -422,13 +426,13 @@ test('Ask ambiguity lists selectable exact addresses and clears the old token co
   assert.doesNotMatch(html, /Other|oops/);
 });
 
-test('Chat-first: Ask opens first, tabs read Ask · Agent · Radar · Wallet, Radar shows one list at a time', () => {
+test('Chat-first: Ask opens first, tabs read AI Chat · Agent · Radar · Wallet, Radar shows one list at a time', () => {
   const fs = require('fs') as typeof import('fs');
   const dir = path.join(process.cwd(), 'src', 'dashboard', 'site');
   const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
   const app = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
   const tabs = html.slice(html.indexOf('<nav class="tabs"'), html.indexOf('</nav>'));
-  assert.deepEqual([...tabs.matchAll(/<\/span>(\w+)<\/button>/g)].map((m) => m[1]), ['Ask', 'Agent', 'Radar', 'Wallet']);
+  assert.deepEqual([...tabs.matchAll(/<\/span>([\w ]+)<\/button>/g)].map((m) => m[1]), ['AI Chat', 'Agent', 'Radar', 'Wallet']);
   assert.match(html, /<section class="view on" id="v-home" aria-label="Ask">/);
   assert.match(app, /view: 'home'/);
   // Home numbers are the Wallet's numbers, filled in the same place.
@@ -682,7 +686,7 @@ test('Exit Check card separates proof from a quote and drops unsafe links', () =
   const {readFileSync}=require('node:fs') as typeof import('node:fs');
   const app=readFileSync(path.join(process.cwd(),'src','dashboard','site','app.js'),'utf8');
   const index=readFileSync(path.join(process.cwd(),'src','dashboard','site','index.html'),'utf8');
-  assert.match(index,/data-q="Is this token safe to buy\?"/);
+  assert.match(index,/data-q="Is BONK safe\?"/);
   assert.doesNotMatch(app,/function exitTemplate/);
   const src=app.slice(app.indexOf('  function exitEvidenceAnswer('),app.indexOf('    if (b.pulse)'));
   const render=runInNewContext(src+'\n}\nrenderAsk',{
